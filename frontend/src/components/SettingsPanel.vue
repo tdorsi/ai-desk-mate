@@ -93,7 +93,8 @@ function resetSettings() {
 </script>
 
 <template>
-  <div class="settings-panel">
+  <!-- data-no-drag: clicks inside the settings panel must not move the window -->
+  <div class="settings-panel" data-no-drag>
     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
       <h3>Settings</h3>
       <button class="toggle-settings" @click="emit('close')" style="position: static; width: 28px; height: 28px; font-size: 14px;">✕</button>

@@ -285,9 +285,27 @@ OPENAI_API_KEY=not-needed
 
 Then select "llama.cpp (Local)" in the settings panel and set the base URL.
 
+## Desktop Window Controls
+
+The Tauri overlay is transparent, borderless, and always-on-top, so it has no
+title bar. Version 1.1 adds these controls:
+
+- **Drag to move** — click and drag anywhere on the avatar or transparent
+  background to reposition the window. The chat and settings panels are excluded,
+  so interacting with them never moves the overlay.
+- **System tray** — a tray icon provides **Show/Hide**, **Settings**, and
+  **Quit**. Left-clicking the tray icon toggles the window's visibility.
+- **Clean exit** — **Ctrl+Q** (Cmd+Q on macOS), the tray **Quit** item, or a
+  `POST /api/shutdown` all trigger a graceful shutdown: audio and WebSocket are
+  closed, the backend stops, and port 8000 is freed.
+
 ## Lip Sync
 
-The MVP implements **RMS-based lip sync**: as TTS audio plays, the Web Audio API analyzes the frequency data in real time, computing a volume level (0.0–1.0) that drives the Live2D model's `ParamMouthOpenY` parameter. This creates a convincing mouth-movement effect synchronized with speech.
+Version 1.1 ships **working RMS-based lip sync**: as TTS audio plays, the Web
+Audio API computes a true time-domain RMS volume level (0.0–1.0) that drives the
+Live2D model's `ParamMouthOpenY` parameter, producing mouth movement
+synchronized with speech. An adaptive normalization pass keeps quiet voices
+visible.
 
 ## Development Notes
 
@@ -299,11 +317,10 @@ The MVP implements **RMS-based lip sync**: as TTS audio plays, the Web Audio API
 
 ## Roadmap
 
-This is **Phase 1 (MVP)**. Future phases will add:
-
-- **Phase 2:** Click-through windows, frequency-based lip sync, drag-to-move, emotional expressions
-- **Phase 3:** Local LLM (llama.cpp), local TTS (Piper), voice input (Whisper)
-- **Phase 4:** Mobile support (iOS/Android), Raspberry Pi deployment
+- **Phase 1 (MVP):** ✅ Delivered — avatar rendering, streaming chat, TTS, provider abstraction.
+- **Phase 2 (v1.1):** ✅ Delivered — drag-to-move window, system tray + clean exit, working lip sync. Still planned: click-through windows, emotional expressions.
+- **Phase 3:** Local LLM (llama.cpp), local TTS (Piper), voice input (Whisper).
+- **Phase 4:** Mobile support (iOS/Android), Raspberry Pi deployment.
 
 ## License
 

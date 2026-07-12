@@ -30,6 +30,9 @@ export class Live2DRenderer {
   private targetMouthValue = 0;
   private idleTimer: number | null = null;
   private isInitialized = false;
+  // Resolved once at load: the mouth-open parameter id this model actually
+  // has (e.g. "ParamMouthOpenY" for Cubism 4 models like Hiyori).
+  private mouthParamId: string | null = null;
 
   /**
    * Initialize the PixiJS application and load the Live2D model.
@@ -69,7 +72,22 @@ export class Live2DRenderer {
       // Enable automatic idle motion
       this.model.internalModel.motionManager.startRandomMotion("Idle");
 
-      // Start the animation loop
+      // Resolve the mouth parameter id once (varies between Cubism 2/4
+      // models). Doing this at load time avoids per-frame string probing.
+      this.mouthParamId = this.resolveMouthParam();
+      if (this.mouthParamId) {
+        console.log(`[Live2D] Lip sync bound to parameter '${this.mouthParamId}'`);
+      } else {
+        console.warn("[Live2D] No mouth-open parameter found; lip sync disabled");
+      }
+
+      // Apply the mouth value AFTER the model's own motion/parameter update
+      // each frame. pixi-live2d-display updates motions in its own ticker
+      // callback (added when the model is attached), and idle motions write
+      // ParamMouthOpenY too — writing before them meant our value was
+      // overwritten every frame, which is why the scaffolded lip sync never
+      // visibly moved the mouth. Ticker callbacks run in add-order, so
+      // adding ours here (after addChild) guarantees we write last.
       this.app.ticker.add(this.update.bind(this));
 
       this.isInitialized = true;
@@ -96,33 +114,44 @@ export class Live2DRenderer {
   }
 
   /**
-   * Update loop called every frame.
+   * Find which mouth-open parameter id this model supports.
    */
-  private update(delta: number): void {
-    if (!this.model || !this.isInitialized) return;
-
-    // Smooth mouth movement
-    const smoothing = 0.3;
-    this.mouthOpenValue += (this.targetMouthValue - this.mouthOpenValue) * smoothing;
-
-    // Apply mouth parameter
+  private resolveMouthParam(): string | null {
     try {
-      const coreModel = this.model.internalModel.coreModel;
-      // Try common parameter names
-      const mouthParams = ["ParamMouthOpenY", "PARAM_MOUTH_OPEN_Y", "ParamMouthOpen"];
-      for (const param of mouthParams) {
+      const coreModel = this.model?.internalModel?.coreModel;
+      if (!coreModel) return null;
+      const candidates = ["ParamMouthOpenY", "PARAM_MOUTH_OPEN_Y", "ParamMouthOpen"];
+      for (const param of candidates) {
         const index = coreModel.getParameterIndex?.(param);
-        if (index !== undefined && index >= 0) {
-          coreModel.setParameterValueById?.(param, this.mouthOpenValue);
-          break;
+        if (typeof index === "number" && index >= 0) {
+          return param;
         }
       }
-      // Fallback: try direct parameter setting
-      if (coreModel.setParameterValueByIndex) {
-        // Mouth open is typically one of the first parameters
-        coreModel.setParameterValueById?.("ParamMouthOpenY", this.mouthOpenValue);
-      }
-    } catch (e) {
+    } catch {
+      /* fall through */
+    }
+    return null;
+  }
+
+  /**
+   * Update loop called every frame (runs after the model's own motion
+   * update — see initialize() for why the ordering matters).
+   */
+  private update(_delta: number): void {
+    if (!this.model || !this.isInitialized || !this.mouthParamId) return;
+
+    // Smooth mouth movement toward the latest RMS-driven target
+    const smoothing = 0.3;
+    this.mouthOpenValue += (this.targetMouthValue - this.mouthOpenValue) * smoothing;
+    // Snap tiny residuals so the mouth fully closes
+    if (this.mouthOpenValue < 0.01 && this.targetMouthValue === 0) {
+      this.mouthOpenValue = 0;
+    }
+
+    try {
+      const coreModel = this.model.internalModel.coreModel;
+      coreModel.setParameterValueById?.(this.mouthParamId, this.mouthOpenValue);
+    } catch {
       // Silently handle parameter errors
     }
   }
