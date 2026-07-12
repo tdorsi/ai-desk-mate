@@ -107,7 +107,8 @@ function clearChat() {
 </script>
 
 <template>
-  <div class="chat-panel">
+  <!-- data-no-drag: clicks inside the chat panel must not move the window -->
+  <div class="chat-panel" data-no-drag>
     <!-- Messages area -->
     <div ref="messagesContainer" class="chat-messages">
       <div

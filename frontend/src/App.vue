@@ -6,12 +6,31 @@ import SettingsPanel from "./components/SettingsPanel.vue";
 import StatusIndicator from "./components/StatusIndicator.vue";
 import { wsClient } from "./core/websocket";
 import { audioManager } from "./core/audio";
+import { installWindowDrag, isTauri } from "./core/windowDrag";
+import { installAppExit } from "./core/appExit";
+import { listen } from "@tauri-apps/api/event";
 
 const showSettings = ref(false);
 const isConnected = ref(false);
 const connectionStatus = ref<"connected" | "disconnected" | "connecting">("disconnected");
 
+// Cleanup functions for window drag and exit handling (Tauri desktop mode).
+let uninstallDrag: (() => void) | null = null;
+let uninstallExit: (() => void) | null = null;
+
 onMounted(async () => {
+  // Desktop overlay: click-drag anywhere on the avatar/background moves the
+  // window; Ctrl+Q (Cmd+Q on macOS) and the tray menu quit cleanly.
+  uninstallDrag = installWindowDrag();
+  uninstallExit = installAppExit();
+
+  // Tray "Settings" menu item asks us to open the settings panel.
+  if (isTauri()) {
+    listen("open-settings", () => {
+      showSettings.value = true;
+    }).catch(() => {});
+  }
+
   // Set up connection status tracking
   wsClient.on("status", (msg) => {
     if (msg.data?.connected !== undefined) {
@@ -34,6 +53,8 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  if (uninstallDrag) uninstallDrag();
+  if (uninstallExit) uninstallExit();
   wsClient.disconnect();
   audioManager.dispose();
 });

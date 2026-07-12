@@ -12,6 +12,7 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "AI Desk Mate",
         "width": 600,
         "height": 800,
