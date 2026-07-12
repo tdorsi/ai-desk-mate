@@ -5,7 +5,11 @@ These endpoints provide configuration management, status checks,
 and non-streaming interactions.
 """
 
+import asyncio
 import logging
+import os
+import signal
+
 from fastapi import APIRouter, HTTPException
 
 from ..core.config import load_config, list_personas, load_persona
@@ -136,6 +140,36 @@ async def get_tts_voices():
     orchestrator = get_orchestrator()
     voices = await orchestrator.tts_provider.get_available_voices()
     return voices
+
+
+@router.post("/shutdown")
+async def shutdown():
+    """Gracefully stop the backend server.
+
+    Called by the desktop app on quit (tray "Quit" or Ctrl+Q) so a backend
+    launched by the batch scripts stops cleanly instead of lingering.
+
+    Signals our own process after the response is scheduled, which lets
+    uvicorn run its normal shutdown sequence (closing WebSockets and firing
+    the FastAPI lifespan shutdown).
+
+    Platform note: on Windows (where the launcher scripts run the backend),
+    `os.kill(pid, signal.CTRL_BREAK_EVENT)` only works for console process
+    groups and SIGTERM is emulated as an unconditional terminate, so we use
+    SIGINT/CTRL_C-style interruption there — uvicorn treats it exactly like
+    Ctrl+C and shuts down gracefully. When started via run.py the reloader
+    supervisor also exits once its worker stops.
+    """
+    logger.info("Shutdown requested via /api/shutdown")
+
+    async def _terminate() -> None:
+        # Give the HTTP response a moment to flush before signalling.
+        await asyncio.sleep(0.2)
+        sig = signal.SIGINT if os.name == "nt" else signal.SIGTERM
+        os.kill(os.getpid(), sig)
+
+    asyncio.get_running_loop().create_task(_terminate())
+    return {"status": "ok", "message": "Backend shutting down"}
 
 
 @router.post("/chat/clear")
