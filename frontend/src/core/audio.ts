@@ -1,8 +1,36 @@
 /**
  * Audio playback and RMS-based lip sync module.
- * 
- * Handles streaming audio playback from base64 chunks and provides
- * real-time volume (RMS) analysis for driving the avatar's mouth parameter.
+ *
+ * Data flow (see ChatPanel.vue for the WebSocket side):
+ *   backend TTS → base64 MP3 chunks over WebSocket → accumulated until
+ *   `audio_done` → decoded into a Blob → played through an <audio> element
+ *   routed into the Web Audio graph:
+ *
+ *     MediaElementSourceNode → AnalyserNode → GainNode → destination
+ *
+ *   While playback is active, a requestAnimationFrame loop reads the
+ *   analyser's *time-domain* samples, computes the RMS level, and feeds a
+ *   normalized 0..1 value to the lip sync callback (AvatarView wires that to
+ *   live2dRenderer.setMouthOpen → ParamMouthOpenY).
+ *
+ * Why time-domain RMS instead of getByteFrequencyData:
+ *   The previous implementation averaged the *frequency-magnitude* bins,
+ *   which is dominated by spectral distribution rather than loudness and
+ *   produced tiny, near-constant values (mouth never visibly moved). True
+ *   RMS over time-domain samples tracks perceived volume directly.
+ *
+ * Fixes in this revision (the scaffolded version never worked in practice):
+ *   1. Time-domain RMS (above) with adaptive gain so speech maps to a
+ *      useful 0..1 range regardless of TTS output level.
+ *   2. The rAF loop previously killed itself: it read `isPlaying` which was
+ *      only set *after* play() resolved, and the "ended" handler set
+ *      isPlaying=false without cancelling the frame — leaving a stale
+ *      animationFrame id that blocked every later startLipSync() call.
+ *      The loop now runs while the audio element itself reports playback,
+ *      and start/stop are driven by the element's play/ended/pause events.
+ *   3. Mouth reliably closes on end/stop/error (callback fired with 0).
+ *   4. The AudioContext is resumed on each playback attempt — a suspended
+ *      context (autoplay policy) silently produced all-zero analyser data.
  */
 
 export type LipSyncCallback = (volume: number) => void;
@@ -17,7 +45,8 @@ export class AudioManager {
   private lipSyncCallback: LipSyncCallback | null = null;
   private audioQueue: string[] = [];
   private isPlaying = false;
-  private dataArray: Uint8Array | null = null;
+  private timeDomainData: Float32Array<ArrayBuffer> | null = null;
+  private currentObjectUrl: string | null = null;
 
   constructor() {
     this.initAudioElement();
@@ -25,9 +54,33 @@ export class AudioManager {
 
   private initAudioElement(): void {
     this.audioElement = new Audio();
+
+    // Lip sync lifecycle is tied to the element's actual playback state so
+    // the analysis loop can never outlive (or miss) real audio.
+    this.audioElement.addEventListener("play", () => {
+      this.isPlaying = true;
+      this.startLipSync();
+    });
+
     this.audioElement.addEventListener("ended", () => {
       this.isPlaying = false;
+      this.stopLipSync();
+      this.releaseObjectUrl();
       this.playNextInQueue();
+    });
+
+    this.audioElement.addEventListener("pause", () => {
+      // Covers programmatic stop() and any external pause.
+      if (this.audioElement && this.audioElement.ended) return; // "ended" handles it
+      this.isPlaying = false;
+      this.stopLipSync();
+    });
+
+    this.audioElement.addEventListener("error", () => {
+      console.error("[Audio] Element error:", this.audioElement?.error);
+      this.isPlaying = false;
+      this.stopLipSync();
+      this.releaseObjectUrl();
     });
   }
 
@@ -40,9 +93,10 @@ export class AudioManager {
 
     this.audioContext = new AudioContext();
     this.analyser = this.audioContext.createAnalyser();
-    this.analyser.fftSize = 256;
+    // 2048-sample window (~46ms at 44.1kHz) is a good RMS window for speech.
+    this.analyser.fftSize = 2048;
     this.analyser.smoothingTimeConstant = 0.5;
-    this.dataArray = new Uint8Array(this.analyser.frequencyBinCount);
+    this.timeDomainData = new Float32Array(new ArrayBuffer(this.analyser.fftSize * 4));
 
     this.gainNode = this.audioContext.createGain();
     this.gainNode.connect(this.audioContext.destination);
@@ -63,6 +117,7 @@ export class AudioManager {
 
   /**
    * Add audio data (base64 encoded MP3) to the playback queue.
+   * If nothing is playing, playback starts immediately.
    */
   addAudioChunk(base64Data: string): void {
     this.audioQueue.push(base64Data);
@@ -96,93 +151,118 @@ export class AudioManager {
     }
 
     const blob = new Blob([combined], { type: "audio/mpeg" });
-    const url = URL.createObjectURL(blob);
+    this.releaseObjectUrl();
+    this.currentObjectUrl = URL.createObjectURL(blob);
 
-    this.playAudioUrl(url);
+    void this.playAudioUrl(this.currentObjectUrl);
   }
 
   /**
-   * Play audio from a URL.
+   * Play audio from a URL through the analyser graph.
    */
   private async playAudioUrl(url: string): Promise<void> {
     if (!this.audioElement) return;
 
     await this.initialize();
 
+    // A suspended AudioContext yields silent output AND all-zero analyser
+    // data, so resume must succeed before playback for lip sync to work.
     if (this.audioContext?.state === "suspended") {
-      await this.audioContext.resume();
+      try {
+        await this.audioContext.resume();
+      } catch (e) {
+        console.warn("[Audio] AudioContext resume failed:", e);
+      }
     }
 
     this.audioElement.src = url;
-    this.isPlaying = true;
 
     try {
       await this.audioElement.play();
-      this.startLipSync();
+      // The element's "play" event has already set isPlaying and started
+      // the lip sync loop at this point.
     } catch (e) {
       console.error("[Audio] Playback error:", e);
       this.isPlaying = false;
+      this.stopLipSync();
     }
   }
 
   /**
-   * Play the next audio chunk in the queue.
+   * Play the next batch of queued chunks (all currently queued chunks are
+   * combined into one utterance).
    */
   private playNextInQueue(): void {
-    if (this.audioQueue.length === 0) {
-      this.stopLipSync();
-      return;
-    }
-
-    // Combine all queued chunks into one
+    if (this.audioQueue.length === 0) return;
     const chunks = this.audioQueue.splice(0);
     this.playAccumulatedAudio(chunks);
   }
 
   /**
    * Start the lip sync animation loop.
+   *
+   * Each frame: read time-domain samples → RMS → normalize → callback.
+   * The loop self-terminates when the audio element stops playing, and
+   * always leaves the mouth closed (callback(0)) on exit.
    */
   private startLipSync(): void {
-    if (this.animationFrame !== null) return;
+    if (this.animationFrame !== null) return; // already running
+
+    // Adaptive normalization: track the peak RMS of the current utterance
+    // so quiet TTS voices still open the mouth. Floor prevents noise from
+    // being amplified into jitter.
+    let peakRms = 0.08;
 
     const update = () => {
-      if (!this.analyser || !this.dataArray) return;
+      const el = this.audioElement;
+      const stillPlaying = !!el && !el.paused && !el.ended;
 
-      this.analyser.getByteFrequencyData(this.dataArray);
+      if (!stillPlaying || !this.analyser || !this.timeDomainData) {
+        this.animationFrame = null;
+        this.lipSyncCallback?.(0); // close mouth
+        return;
+      }
 
-      // Calculate RMS volume (normalized 0-1)
+      // True RMS over the time-domain window (samples are -1..1 floats).
+      this.analyser.getFloatTimeDomainData(this.timeDomainData);
       let sum = 0;
-      for (let i = 0; i < this.dataArray.length; i++) {
-        sum += this.dataArray[i] * this.dataArray[i];
+      for (let i = 0; i < this.timeDomainData.length; i++) {
+        const s = this.timeDomainData[i];
+        sum += s * s;
       }
-      const rms = Math.sqrt(sum / this.dataArray.length) / 255;
+      const rms = Math.sqrt(sum / this.timeDomainData.length);
 
-      // Apply smoothing and scaling for natural mouth movement
-      const mouthValue = Math.min(1.0, rms * 2.5);
+      peakRms = Math.max(peakRms, rms);
 
-      if (this.lipSyncCallback) {
-        this.lipSyncCallback(mouthValue);
-      }
+      // Normalize against the utterance peak, gate out background noise,
+      // and shape with a soft curve for more natural articulation.
+      const gated = rms < 0.01 ? 0 : rms;
+      const normalized = Math.min(1, gated / peakRms);
+      const mouthValue = Math.pow(normalized, 0.6); // lift mid-range values
 
-      if (this.isPlaying) {
-        this.animationFrame = requestAnimationFrame(update);
-      }
+      this.lipSyncCallback?.(mouthValue);
+
+      this.animationFrame = requestAnimationFrame(update);
     };
 
     this.animationFrame = requestAnimationFrame(update);
   }
 
   /**
-   * Stop the lip sync animation loop.
+   * Stop the lip sync animation loop and close the mouth.
    */
   private stopLipSync(): void {
     if (this.animationFrame !== null) {
       cancelAnimationFrame(this.animationFrame);
       this.animationFrame = null;
     }
-    // Smoothly close mouth
-    if (this.lipSyncCallback) {
-      this.lipSyncCallback(0);
+    this.lipSyncCallback?.(0);
+  }
+
+  private releaseObjectUrl(): void {
+    if (this.currentObjectUrl) {
+      URL.revokeObjectURL(this.currentObjectUrl);
+      this.currentObjectUrl = null;
     }
   }
 
@@ -197,6 +277,7 @@ export class AudioManager {
       this.audioElement.currentTime = 0;
     }
     this.stopLipSync();
+    this.releaseObjectUrl();
   }
 
   /**
@@ -221,7 +302,7 @@ export class AudioManager {
   dispose(): void {
     this.stop();
     if (this.audioContext) {
-      this.audioContext.close();
+      void this.audioContext.close();
       this.audioContext = null;
     }
   }
