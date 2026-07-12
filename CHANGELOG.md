@@ -1,5 +1,146 @@
 # AI Desk Mate — Changelog
 
+## 2026-07-12 — Phase 2: Draggable Window, Clean Exit, Lip Sync
+
+Branch: `phase-2-dev`
+
+Three features added to the Tauri desktop overlay. All paths relative to
+`ai-desk-mate/`.
+
+---
+
+### Feature 1 — Draggable Window
+
+The overlay window is transparent, borderless, and always-on-top, so there is
+no title bar to grab. Clicking and dragging anywhere on the avatar or the
+transparent background now repositions the window via Tauri 2's
+`window.startDragging()` API.
+
+**Files changed:**
+
+| File | Change |
+|------|--------|
+| `frontend/src-tauri/capabilities/default.json` | **New.** Tauri 2 capability file granting `core:default`, `core:window:allow-start-dragging`, `core:window:allow-close`, `core:window:allow-hide`, `core:window:allow-show`, `core:window:allow-set-focus`, and `shell:allow-open` to the `main` window. Without this file, `startDragging()` is blocked by the ACL and silently fails. |
+| `frontend/src-tauri/tauri.conf.json` | Added explicit `"label": "main"` to the window entry so the capability `"windows": ["main"]` matches. |
+| `frontend/src/core/windowDrag.ts` | **New.** `installWindowDrag()` attaches a `mousedown` listener on `document`. On primary-button single-click it calls `appWindow.startDragging()`, handing the drag off to the OS window manager. Interactive elements (`input`, `textarea`, `button`, `a`, `[contenteditable]`, `[data-no-drag]`) and their descendants are excluded via `closest()` so clicking the chat panel or settings never moves the window. No-op in web mode. |
+| `frontend/src/App.vue` | Calls `installWindowDrag()` on mount and cleans up on unmount. |
+| `frontend/src/components/ChatPanel.vue` | Root `<div>` gets `data-no-drag` so the entire chat panel is excluded from drag. |
+| `frontend/src/components/SettingsPanel.vue` | Same as ChatPanel. |
+
+**How it works:** `startDragging()` is a Tauri IPC call that tells the OS to
+enter native window-move mode. The browser sees only the initial `mousedown`;
+no `mousemove`/`mouseup` tracking is needed on the JS side.
+
+---
+
+### Feature 2 — Clean Exit
+
+Previously the only way to quit was to kill the PowerShell windows or the
+process. Three exit paths are now available.
+
+#### System tray icon
+
+`frontend/src-tauri/src/main.rs` is substantially rewritten. The `setup`
+closure builds a tray icon (using the app's default icon) with a three-item
+menu:
+
+| Item | Behaviour |
+|------|-----------|
+| **Show/Hide** | Toggles the overlay window's visibility. |
+| **Settings** | Shows the overlay and emits `open-settings` to the webview, which opens the settings panel. |
+| **Quit** | Calls `request_quit()` — emits `quit-requested` to the webview and starts a 3-second Rust fallback timer. The frontend receives the event, runs graceful shutdown (see below), then invokes `quit_app`, which calls `app.exit(0)`. If the webview never responds, the timer fires `app.exit(0)` unconditionally. |
+
+Left-clicking the tray icon also toggles Show/Hide.
+
+#### Keyboard shortcut — Ctrl+Q / Cmd+Q
+
+`frontend/src/core/appExit.ts` (new) installs a `keydown` listener on
+`window`. Ctrl+Q (or Cmd+Q on macOS) triggers the same graceful shutdown
+sequence and then invokes `quit_app`.
+
+#### Graceful shutdown sequence
+
+1. `audioManager.dispose()` — stops playback and closes the `AudioContext`.
+2. `wsClient.disconnect()` — closes the WebSocket without scheduling a
+   reconnect.
+3. Best-effort POST to `http://localhost:8000/api/shutdown` with a 1.5 s
+   timeout — signals the backend to stop.
+4. `invoke("quit_app")` — calls the Rust command that calls `app.exit(0)`.
+
+#### Backend `/api/shutdown` endpoint
+
+`backend/app/api/routes.py` gains a `POST /api/shutdown` route. It schedules
+an async task that waits 200 ms (to let the HTTP response flush), then sends
+`SIGTERM` (Linux/macOS) or `SIGINT` (Windows) to its own PID. Uvicorn treats
+either signal as a clean shutdown, runs the FastAPI lifespan teardown, and
+exits. Under `--reload`, the reloader supervisor also exits once the worker
+stops.
+
+**Limitation:** when the app is launched via `start_desk_mate.bat`, the two
+PowerShell *console windows* are started with `-NoExit` and remain open after
+the backend and frontend processes exit. Closing them requires either pressing
+Ctrl+C in each window or closing the window manually. Fully automating console
+teardown would require changing the launcher scripts (out of scope for this
+phase).
+
+**Files changed:**
+
+| File | Change |
+|------|--------|
+| `frontend/src-tauri/src/main.rs` | Rewritten: `quit_app` Tauri command, `toggle_main_window` helper, `request_quit` with 3 s fallback, tray icon with Show/Hide / Settings / Quit menu, left-click toggle. |
+| `frontend/src/core/appExit.ts` | **New.** `gracefulShutdown()`, `quitApp()`, `installAppExit()` (Ctrl+Q listener + `quit-requested` event listener). |
+| `frontend/src/App.vue` | Calls `installAppExit()` on mount; listens for `open-settings` event to open the settings panel. |
+| `backend/app/api/routes.py` | Added `POST /api/shutdown` endpoint. |
+
+---
+
+### Feature 3 — Lip Sync (working)
+
+The scaffolded lip sync was wired up but never visibly moved the avatar's
+mouth. Two separate bugs prevented it from working:
+
+**Bug 1 — Frequency-domain averaging instead of time-domain RMS.**
+The old `startLipSync()` called `getByteFrequencyData()` and averaged the
+magnitude bins. Frequency-magnitude averages are dominated by spectral
+distribution, not loudness, and produce near-constant low values regardless of
+speech volume. Fixed by switching to `getFloatTimeDomainData()` and computing
+true RMS over the time-domain samples (which are −1…1 floats). An adaptive
+peak-normalization pass ensures quiet TTS voices still open the mouth fully.
+
+**Bug 2 — Ticker ordering: idle motion overwrote our mouth value every frame.**
+`pixi-live2d-display` adds its own Pixi ticker callback when the model is
+attached to the stage (`app.stage.addChild(model)`). Idle motions write
+`ParamMouthOpenY` inside that callback. The old code added our update ticker
+*before* `addChild`, so the motion update ran after us and reset the parameter
+to its motion-driven value every frame — making lip sync invisible. Fixed by
+adding our ticker callback *after* `addChild`.
+
+**Additional fixes:**
+
+- `AnalyserNode.fftSize` raised from 256 to 2048 for a wider RMS window
+  (~46 ms at 44.1 kHz), which smooths out per-frame noise.
+- The `animationFrame` guard (`if (this.animationFrame !== null) return`)
+  previously blocked re-entry after a stop because the frame id was never
+  cleared on the `ended` path. The loop now self-terminates by checking the
+  audio element's `paused`/`ended` state each frame, and the id is cleared
+  before the callback fires `lipSyncCallback(0)`.
+- `AudioContext.resume()` is awaited before each playback attempt. A suspended
+  context (browser autoplay policy) produces all-zero analyser output; the old
+  code resumed but didn't await, so the first few frames could still read zeros.
+- Mouth parameter id is resolved once at model-load time
+  (`resolveMouthParam()`) rather than probed on every frame.
+- Object URLs for audio blobs are revoked after playback ends to avoid memory
+  leaks.
+
+**Files changed:**
+
+| File | Change |
+|------|--------|
+| `frontend/src/core/audio.ts` | Rewritten: time-domain RMS, adaptive normalization, `play`/`ended`/`pause`/`error` event-driven loop lifecycle, `AudioContext.resume()` awaited, object URL cleanup. |
+| `frontend/src/render/live2d.ts` | `resolveMouthParam()` helper resolves parameter id at load; `update()` ticker added after `addChild`; mouth snaps to 0 when target is 0. |
+
+---
+
 ## 2026-07-12 — Get-it-running session
 
 Brought the project up end-to-end from a fresh checkout: backend (FastAPI),
