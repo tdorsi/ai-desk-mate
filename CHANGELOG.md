@@ -1,6 +1,6 @@
 # AI Desk Mate — Changelog
 
-## 2026-07-12 — Phase 2: Draggable Window, Clean Exit, Lip Sync
+## [1.1.0] — 2026-07-12 — Phase 2: Draggable Window, Clean Exit, Lip Sync
 
 Branch: `phase-2-dev`
 
@@ -141,7 +141,7 @@ adding our ticker callback *after* `addChild`.
 
 ---
 
-## 2026-07-12 — Get-it-running session
+## [0.1.0] — 2026-07-12 — Get-it-running session
 
 Brought the project up end-to-end from a fresh checkout: backend (FastAPI),
 frontend web mode, and the Tauri desktop overlay — plus fixed the Live2D avatar

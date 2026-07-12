@@ -24,6 +24,8 @@ frontend/dist/
 frontend/src-tauri/target/
 frontend/src-tauri/WixTools/
 frontend/src-tauri/Frameworks/
+# Tauri-generated ACL/capability schemas (regenerated on every build)
+frontend/src-tauri/gen/schemas/
 
 # IDE
 .vscode/
