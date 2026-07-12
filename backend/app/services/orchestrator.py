@@ -1,0 +1,236 @@
+"""
+Orchestrator: Coordinates the interaction between providers and dialogue state.
+
+This is the central service that ties together the LLM provider, TTS provider,
+dialogue manager, and persona configuration.
+"""
+
+import logging
+import re
+from typing import AsyncGenerator, Optional
+
+from ..core.config import (
+    AppConfig,
+    Settings,
+    load_config,
+    load_persona,
+    save_config,
+    list_personas,
+)
+from ..providers.base import LLMProvider, TTSProvider
+from ..providers.llm.openai_provider import OpenAILLMProvider
+from ..providers.tts.elevenlabs_provider import ElevenLabsTTSProvider
+from ..providers.tts.edge_tts_provider import EdgeTTSProvider
+from .dialogue_manager import DialogueManager
+
+logger = logging.getLogger(__name__)
+
+
+# Simple emotion detection patterns
+EMOTION_PATTERNS = {
+    "happy": r"(?:haha|lol|😊|great|wonderful|awesome|fantastic|excited|glad|happy|joy)",
+    "sad": r"(?:sorry|unfortunately|sad|regret|miss|lonely|disappointed)",
+    "surprised": r"(?:wow|oh!|amazing|incredible|unbelievable|no way)",
+    "thinking": r"(?:hmm|let me think|consider|perhaps|maybe|interesting)",
+    "angry": r"(?:frustrated|annoying|terrible|awful|hate|angry)",
+}
+
+
+class Orchestrator:
+    """
+    Central orchestration service for the AI Desk Mate.
+    
+    Manages provider lifecycle, routes messages through the pipeline,
+    and coordinates between dialogue state and AI providers.
+    """
+
+    def __init__(self):
+        self._config: AppConfig = load_config()
+        self._settings: Settings = Settings()
+        self._dialogue_manager: Optional[DialogueManager] = None
+        self._llm_provider: Optional[LLMProvider] = None
+        self._tts_provider: Optional[TTSProvider] = None
+        self._initialize()
+
+    def _initialize(self) -> None:
+        """Initialize all components based on current configuration."""
+        # Load persona
+        persona = load_persona(self._config.persona.name)
+        self._config.persona = persona
+
+        # Initialize dialogue manager
+        self._dialogue_manager = DialogueManager(
+            max_history=self._config.max_history_length,
+            system_prompt=persona.system_prompt,
+        )
+
+        # Initialize providers
+        self._init_llm_provider()
+        self._init_tts_provider()
+
+        logger.info(
+            f"Orchestrator initialized: LLM={self._config.llm.provider}, "
+            f"TTS={self._config.tts.provider}, Persona={self._config.persona.name}"
+        )
+
+    def _init_llm_provider(self) -> None:
+        """Initialize the LLM provider based on config."""
+        cfg = self._config.llm
+        base_url = cfg.base_url or self._settings.openai_api_base
+
+        self._llm_provider = OpenAILLMProvider(
+            api_key=self._settings.openai_api_key,
+            base_url=base_url,
+            model=cfg.model,
+        )
+
+    def _init_tts_provider(self) -> None:
+        """Initialize the TTS provider based on config."""
+        cfg = self._config.tts
+
+        if cfg.provider == "elevenlabs":
+            self._tts_provider = ElevenLabsTTSProvider(
+                api_key=self._settings.elevenlabs_api_key,
+                voice_id=cfg.elevenlabs_voice_id,
+                model=cfg.elevenlabs_model,
+            )
+        else:
+            # Default to Edge TTS (free, no API key)
+            self._tts_provider = EdgeTTSProvider(voice=cfg.voice)
+
+    @property
+    def config(self) -> AppConfig:
+        return self._config
+
+    @property
+    def dialogue_manager(self) -> DialogueManager:
+        return self._dialogue_manager
+
+    @property
+    def llm_provider(self) -> LLMProvider:
+        return self._llm_provider
+
+    @property
+    def tts_provider(self) -> TTSProvider:
+        return self._tts_provider
+
+    async def process_message(self, user_message: str) -> AsyncGenerator[dict, None]:
+        """
+        Process a user message through the full pipeline.
+        
+        Yields events:
+            {"type": "text_chunk", "data": "..."}
+            {"type": "text_done", "data": "full response"}
+            {"type": "emotion", "data": "happy"}
+            {"type": "audio_chunk", "data": bytes}
+            {"type": "audio_done"}
+        """
+        # Add user message to history
+        self._dialogue_manager.add_message("user", user_message)
+
+        # Get messages for LLM
+        messages = self._dialogue_manager.get_messages_for_llm()
+
+        # Generate LLM response (streaming)
+        full_response = ""
+        async for chunk in self._llm_provider.generate_response(
+            messages=messages,
+            temperature=self._config.llm.temperature,
+            max_tokens=self._config.llm.max_tokens,
+            stream=True,
+        ):
+            full_response += chunk
+            yield {"type": "text_chunk", "data": chunk}
+
+        # Add assistant response to history
+        self._dialogue_manager.add_message("assistant", full_response)
+
+        # Detect emotion
+        emotion = self._detect_emotion(full_response)
+        if emotion:
+            yield {"type": "emotion", "data": emotion}
+
+        # Signal text completion
+        yield {"type": "text_done", "data": full_response}
+
+        # Generate TTS audio
+        async for audio_chunk in self._tts_provider.synthesize_speech(full_response):
+            yield {"type": "audio_chunk", "data": audio_chunk}
+
+        yield {"type": "audio_done", "data": None}
+
+    def _detect_emotion(self, text: str) -> Optional[str]:
+        """Simple regex-based emotion detection from response text."""
+        text_lower = text.lower()
+        for emotion, pattern in EMOTION_PATTERNS.items():
+            if re.search(pattern, text_lower):
+                return emotion
+        return None
+
+    def update_config(
+        self,
+        llm_provider: Optional[str] = None,
+        llm_model: Optional[str] = None,
+        llm_base_url: Optional[str] = None,
+        tts_provider: Optional[str] = None,
+        tts_voice: Optional[str] = None,
+        persona: Optional[str] = None,
+        temperature: Optional[float] = None,
+        max_tokens: Optional[int] = None,
+    ) -> None:
+        """Update configuration and reinitialize affected components."""
+        changed_llm = False
+        changed_tts = False
+
+        if llm_provider and llm_provider != self._config.llm.provider:
+            self._config.llm.provider = llm_provider
+            changed_llm = True
+
+        if llm_model and llm_model != self._config.llm.model:
+            self._config.llm.model = llm_model
+            changed_llm = True
+
+        if llm_base_url is not None:
+            self._config.llm.base_url = llm_base_url or None
+            changed_llm = True
+
+        if temperature is not None:
+            self._config.llm.temperature = temperature
+
+        if max_tokens is not None:
+            self._config.llm.max_tokens = max_tokens
+
+        if tts_provider and tts_provider != self._config.tts.provider:
+            self._config.tts.provider = tts_provider
+            changed_tts = True
+
+        if tts_voice:
+            if self._config.tts.provider == "elevenlabs":
+                self._config.tts.elevenlabs_voice_id = tts_voice
+            else:
+                self._config.tts.voice = tts_voice
+            changed_tts = True
+
+        if persona and persona != self._config.persona.name:
+            new_persona = load_persona(persona)
+            self._config.persona = new_persona
+            self._dialogue_manager.system_prompt = new_persona.system_prompt
+            self._dialogue_manager.clear_history()
+
+        # Reinitialize changed providers
+        if changed_llm:
+            self._init_llm_provider()
+        if changed_tts:
+            self._init_tts_provider()
+
+        # Save config
+        save_config(self._config)
+        logger.info("Configuration updated and saved")
+
+    def get_available_personas(self) -> list[str]:
+        """Get list of available persona names."""
+        return list_personas()
+
+    def get_greeting(self) -> str:
+        """Get the current persona's greeting message."""
+        return self._config.persona.greeting

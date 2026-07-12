@@ -1,0 +1,34 @@
+MIT License
+
+Copyright (c) 2026 Thomas Dorsi
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+Third-party assets are NOT covered by this license:
+
+- Live2D Cubism Core (live2dcubismcore.min.js) is proprietary software of
+  Live2D Inc., distributed under the Live2D Proprietary Software License and
+  Live2D Cubism Core License. It is not included in this repository; download
+  it from Live2D. See frontend/public/live2d/README.md.
+
+- Live2D sample models (e.g. Hiyori) are provided by Live2D Inc. under the
+  Live2D Free Material License and are not included in this repository.
+  See https://www.live2d.com/en/terms/live2d-free-material-license-agreement/

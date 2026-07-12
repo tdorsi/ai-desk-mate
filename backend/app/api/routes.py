@@ -1,0 +1,160 @@
+"""
+REST API endpoints for the AI Desk Mate backend.
+
+These endpoints provide configuration management, status checks,
+and non-streaming interactions.
+"""
+
+import logging
+from fastapi import APIRouter, HTTPException
+
+from ..core.config import load_config, list_personas, load_persona
+from ..models.schemas import (
+    ConfigUpdateRequest,
+    ProviderInfo,
+    StatusResponse,
+)
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api", tags=["api"])
+
+
+def get_orchestrator():
+    """Get the global orchestrator instance."""
+    from ..main import app_state
+    return app_state["orchestrator"]
+
+
+@router.get("/status", response_model=StatusResponse)
+async def get_status():
+    """Get current system status."""
+    orchestrator = get_orchestrator()
+    return StatusResponse(
+        status="ok",
+        active_llm=f"{orchestrator.llm_provider.display_name} ({orchestrator.config.llm.model})",
+        active_tts=orchestrator.tts_provider.display_name,
+        active_persona=orchestrator.config.persona.display_name,
+        connected_clients=app_state_clients_count(),
+    )
+
+
+@router.get("/config")
+async def get_config():
+    """Get current configuration."""
+    orchestrator = get_orchestrator()
+    config = orchestrator.config
+    return {
+        "llm": {
+            "provider": config.llm.provider,
+            "model": config.llm.model,
+            "base_url": config.llm.base_url,
+            "temperature": config.llm.temperature,
+            "max_tokens": config.llm.max_tokens,
+        },
+        "tts": {
+            "provider": config.tts.provider,
+            "voice": config.tts.voice if config.tts.provider == "edge_tts" else config.tts.elevenlabs_voice_id,
+        },
+        "persona": {
+            "name": config.persona.name,
+            "display_name": config.persona.display_name,
+            "greeting": config.persona.greeting,
+        },
+    }
+
+
+@router.post("/config")
+async def update_config(request: ConfigUpdateRequest):
+    """Update configuration."""
+    orchestrator = get_orchestrator()
+    orchestrator.update_config(
+        llm_provider=request.llm_provider,
+        llm_model=request.llm_model,
+        llm_base_url=request.llm_base_url,
+        tts_provider=request.tts_provider,
+        tts_voice=request.tts_voice,
+        persona=request.persona,
+        temperature=request.temperature,
+        max_tokens=request.max_tokens,
+    )
+    return {"status": "ok", "message": "Configuration updated"}
+
+
+@router.get("/personas")
+async def get_personas():
+    """List available personas."""
+    personas = list_personas()
+    result = []
+    for name in personas:
+        persona = load_persona(name)
+        result.append({
+            "name": persona.name,
+            "display_name": persona.display_name,
+            "greeting": persona.greeting,
+        })
+    return result
+
+
+@router.get("/providers")
+async def get_providers():
+    """List available providers."""
+    return {
+        "llm": [
+            {
+                "name": "openai",
+                "display_name": "OpenAI (GPT)",
+                "requires_api_key": True,
+                "models": ["gpt-4o-mini", "gpt-4o", "gpt-4-turbo", "gpt-3.5-turbo"],
+            },
+            {
+                "name": "llamacpp",
+                "display_name": "llama.cpp (Local)",
+                "requires_api_key": False,
+                "models": ["local-model"],
+                "note": "Point base_url to your llama.cpp server (e.g., http://localhost:8080/v1)",
+            },
+        ],
+        "tts": [
+            {
+                "name": "edge_tts",
+                "display_name": "Edge TTS (Free)",
+                "requires_api_key": False,
+            },
+            {
+                "name": "elevenlabs",
+                "display_name": "ElevenLabs",
+                "requires_api_key": True,
+            },
+        ],
+    }
+
+
+@router.get("/tts/voices")
+async def get_tts_voices():
+    """Get available voices for the current TTS provider."""
+    orchestrator = get_orchestrator()
+    voices = await orchestrator.tts_provider.get_available_voices()
+    return voices
+
+
+@router.post("/chat/clear")
+async def clear_history():
+    """Clear conversation history."""
+    orchestrator = get_orchestrator()
+    orchestrator.dialogue_manager.clear_history()
+    return {"status": "ok", "message": "History cleared"}
+
+
+@router.get("/chat/history")
+async def get_history():
+    """Get conversation history."""
+    orchestrator = get_orchestrator()
+    history = orchestrator.dialogue_manager.history
+    return [{"role": msg.role, "content": msg.content} for msg in history]
+
+
+def app_state_clients_count() -> int:
+    """Get connected WebSocket clients count."""
+    from ..main import app_state
+    return len(app_state.get("clients", set()))

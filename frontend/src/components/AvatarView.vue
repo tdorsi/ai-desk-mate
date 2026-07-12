@@ -1,0 +1,80 @@
+<script setup lang="ts">
+import { ref, onMounted, onUnmounted } from "vue";
+import { live2dRenderer } from "../render/live2d";
+import { audioManager } from "../core/audio";
+import { wsClient } from "../core/websocket";
+
+const canvasRef = ref<HTMLCanvasElement | null>(null);
+const containerRef = ref<HTMLDivElement | null>(null);
+
+// The path to the Live2D model
+// Users should place their model files in src/assets/live2d/
+// For testing, we use a sample model path
+const MODEL_PATH = "/live2d/hiyori/hiyori_free_t08.model3.json";
+
+onMounted(async () => {
+  if (!canvasRef.value || !containerRef.value) return;
+
+  const rect = containerRef.value.getBoundingClientRect();
+
+  try {
+    await live2dRenderer.initialize({
+      canvas: canvasRef.value,
+      width: rect.width,
+      height: rect.height,
+      modelPath: MODEL_PATH,
+    });
+
+    // Connect lip sync: audio volume drives mouth parameter
+    audioManager.setLipSyncCallback((volume: number) => {
+      live2dRenderer.setMouthOpen(volume);
+    });
+
+    // Listen for emotion events from the backend
+    wsClient.on("emotion", (msg) => {
+      if (msg.data) {
+        live2dRenderer.setExpression(msg.data);
+      }
+    });
+  } catch (e) {
+    console.error("Failed to initialize Live2D:", e);
+  }
+
+  // Handle window resize
+  window.addEventListener("resize", handleResize);
+});
+
+onUnmounted(() => {
+  window.removeEventListener("resize", handleResize);
+  live2dRenderer.dispose();
+});
+
+function handleResize() {
+  if (!containerRef.value) return;
+  const rect = containerRef.value.getBoundingClientRect();
+  live2dRenderer.resize(rect.width, rect.height);
+}
+</script>
+
+<template>
+  <div ref="containerRef" class="avatar-container">
+    <canvas ref="canvasRef"></canvas>
+  </div>
+</template>
+
+<style scoped>
+.avatar-container {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+}
+
+canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+</style>
