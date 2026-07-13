@@ -1,8 +1,10 @@
 # AI Desk Mate — Changelog
 
-## [Unreleased] — Phase 3: Local-First Inference (v1.2.0, in progress)
+## [1.2.0] — 2026-07-12 — Phase 3: Local-First Inference
 
-Branch: `v1.2.0-phase-3`. All paths relative to `ai-desk-mate/`.
+Branch: `v1.2.0-phase-3`. All paths relative to `ai-desk-mate/`. Adds a fully
+local, offline-capable stack: LLM via llama.cpp, TTS via Piper, and voice input
+via Whisper. GPU is reserved for the LLM; TTS and STT run on CPU.
 
 ### Feature A — Local LLM via llama.cpp
 
