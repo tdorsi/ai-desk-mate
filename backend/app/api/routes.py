@@ -10,7 +10,7 @@ import logging
 import os
 import signal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
 from ..core.config import load_config, list_personas, load_persona
 from ..models.schemas import (
@@ -58,7 +58,11 @@ async def get_config():
         },
         "tts": {
             "provider": config.tts.provider,
-            "voice": config.tts.voice if config.tts.provider == "edge_tts" else config.tts.elevenlabs_voice_id,
+            "voice": (
+                config.tts.elevenlabs_voice_id if config.tts.provider == "elevenlabs"
+                else config.tts.piper_voice if config.tts.provider == "piper"
+                else config.tts.voice
+            ),
         },
         "persona": {
             "name": config.persona.name,
@@ -130,16 +134,72 @@ async def get_providers():
                 "display_name": "ElevenLabs",
                 "requires_api_key": True,
             },
+            {
+                "name": "piper",
+                "display_name": "Piper (Local)",
+                "requires_api_key": False,
+                "note": "Runs locally on CPU. Requires a voice model in data/piper_voices/ (see its README).",
+            },
         ],
     }
 
 
-@router.get("/tts/voices")
-async def get_tts_voices():
-    """Get available voices for the current TTS provider."""
+@router.get("/llm/health")
+async def llm_health(base_url: str | None = None):
+    """Report whether an OpenAI-compatible LLM endpoint is reachable.
+
+    With no arguments, checks the currently active LLM provider. Pass `base_url`
+    to probe a specific endpoint (e.g. a llama.cpp server URL typed into the
+    settings panel before it has been applied).
+    """
     orchestrator = get_orchestrator()
-    voices = await orchestrator.tts_provider.get_available_voices()
-    return voices
+
+    if base_url:
+        from ..providers.llm.llamacpp_provider import LlamaCppLLMProvider
+        probe = LlamaCppLLMProvider(
+            api_key="",
+            base_url=base_url,
+            model=orchestrator.config.llm.model,
+        )
+        return {"base_url": base_url, "reachable": await probe.is_available()}
+
+    provider = orchestrator.llm_provider
+    return {
+        "provider": provider.name,
+        "display_name": provider.display_name,
+        "reachable": await provider.is_available(),
+    }
+
+
+@router.get("/tts/voices")
+async def get_tts_voices(provider: str | None = None):
+    """Get available voices for a TTS provider.
+
+    Defaults to the active provider. Pass `provider` to list another provider's
+    voices (so the settings panel can populate voices for a selection that has
+    not been applied yet).
+    """
+    orchestrator = get_orchestrator()
+    if provider:
+        return await orchestrator.get_voices_for_provider(provider)
+    return await orchestrator.tts_provider.get_available_voices()
+
+
+@router.post("/transcribe")
+async def transcribe(request: Request):
+    """Transcribe voice-input audio to text.
+
+    The request body is the raw recorded audio (any ffmpeg-decodable format,
+    e.g. the WebM/Opus produced by the browser's MediaRecorder). Returns the
+    transcript; the frontend then sends it through the normal chat WebSocket.
+    """
+    audio = await request.body()
+    if not audio:
+        raise HTTPException(status_code=400, detail="Empty audio body")
+
+    orchestrator = get_orchestrator()
+    text = await orchestrator.transcribe(audio)
+    return {"text": text}
 
 
 @router.post("/shutdown")

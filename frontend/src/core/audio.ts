@@ -150,7 +150,15 @@ export class AudioManager {
       offset += part.length;
     }
 
-    const blob = new Blob([combined], { type: "audio/mpeg" });
+    // Detect the container from magic bytes so both Edge/ElevenLabs (MP3) and
+    // Piper (WAV) play correctly. WAV files start with the ASCII tag "RIFF".
+    const isWav =
+      combined.length >= 4 &&
+      combined[0] === 0x52 && // R
+      combined[1] === 0x49 && // I
+      combined[2] === 0x46 && // F
+      combined[3] === 0x46; //  F
+    const blob = new Blob([combined], { type: isWav ? "audio/wav" : "audio/mpeg" });
     this.releaseObjectUrl();
     this.currentObjectUrl = URL.createObjectURL(blob);
 

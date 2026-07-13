@@ -52,5 +52,13 @@ frontend/public/live2dcubismcore.min.js
 frontend/public/live2d/*
 !frontend/public/live2d/README.md
 
+# Piper TTS voice models — downloaded separately (large). See its README.
+backend/data/piper_voices/*
+!backend/data/piper_voices/README.md
+
+# Whisper (faster-whisper) STT models — auto-downloaded (large). See its README.
+backend/data/whisper_models/*
+!backend/data/whisper_models/README.md
+
 # Packaged snapshots
 *.tar.gz

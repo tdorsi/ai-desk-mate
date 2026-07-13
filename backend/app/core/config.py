@@ -15,6 +15,8 @@ from pydantic_settings import BaseSettings
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 DATA_DIR = BASE_DIR / "data"
 PERSONAS_DIR = DATA_DIR / "personas"
+PIPER_VOICES_DIR = DATA_DIR / "piper_voices"
+WHISPER_MODELS_DIR = DATA_DIR / "whisper_models"
 CONFIG_FILE = DATA_DIR / "config.yaml"
 
 
@@ -23,6 +25,7 @@ class LLMConfig(BaseModel):
     provider: str = "openai"  # openai, llamacpp
     model: str = "gpt-4o-mini"
     base_url: Optional[str] = None  # For OpenAI-compatible endpoints (llama.cpp)
+    local_base_url: str = "http://localhost:8080/v1"  # Default llama.cpp server endpoint
     temperature: float = 0.8
     max_tokens: int = 1024
     streaming: bool = True
@@ -30,11 +33,20 @@ class LLMConfig(BaseModel):
 
 class TTSConfig(BaseModel):
     """TTS provider configuration."""
-    provider: str = "edge_tts"  # elevenlabs, edge_tts
+    provider: str = "edge_tts"  # elevenlabs, edge_tts, piper
     voice: str = "en-US-AvaNeural"  # Default Edge TTS voice
     elevenlabs_voice_id: str = "21m00Tcm4TlvDq8ikWAM"  # Rachel
     elevenlabs_model: str = "eleven_monolingual_v1"
+    piper_voice: str = "en_US-lessac-medium"  # Piper voice model name (in piper_voices/)
     speed: float = 1.0
+
+
+class STTConfig(BaseModel):
+    """Speech-to-text (voice input) configuration."""
+    model: str = "base"  # faster-whisper: tiny, base, small, medium, large-v3
+    language: Optional[str] = "en"  # None = autodetect
+    device: str = "cpu"  # CPU — the GPU is reserved for a local LLM
+    compute_type: str = "int8"  # int8 is fast + light on CPU
 
 
 class PersonaConfig(BaseModel):
@@ -49,6 +61,7 @@ class AppConfig(BaseModel):
     """Main application configuration."""
     llm: LLMConfig = LLMConfig()
     tts: TTSConfig = TTSConfig()
+    stt: STTConfig = STTConfig()
     persona: PersonaConfig = PersonaConfig()
     max_history_length: int = 50
 

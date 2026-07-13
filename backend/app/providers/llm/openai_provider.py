@@ -28,11 +28,14 @@ class OpenAILLMProvider(LLMProvider):
     """
 
     def __init__(self, api_key: str, base_url: str = "https://api.openai.com/v1", model: str = "gpt-4o-mini"):
-        self._api_key = api_key
+        # The OpenAI SDK requires a non-empty api_key even for local
+        # OpenAI-compatible servers (e.g. llama.cpp) that ignore it. Fall back to
+        # a harmless placeholder so a keyless local endpoint still works.
+        self._api_key = api_key or "sk-no-key-required"
         self._base_url = base_url
         self._model = model
         self._client = AsyncOpenAI(
-            api_key=api_key,
+            api_key=self._api_key,
             base_url=base_url,
         )
 

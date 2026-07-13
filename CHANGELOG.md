@@ -1,5 +1,91 @@
 # AI Desk Mate — Changelog
 
+## [1.2.0] — 2026-07-12 — Phase 3: Local-First Inference
+
+Branch: `v1.2.0-phase-3`. All paths relative to `ai-desk-mate/`. Adds a fully
+local, offline-capable stack: LLM via llama.cpp, TTS via Piper, and voice input
+via Whisper. GPU is reserved for the LLM; TTS and STT run on CPU.
+
+### Feature A — Local LLM via llama.cpp
+
+The `llamacpp` provider option existed in config and the settings UI but was
+never wired up — `Orchestrator._init_llm_provider()` always built an
+`OpenAILLMProvider` regardless of the selected provider. Local LLM now works as a
+first-class provider, pointed at any OpenAI-compatible local server
+(`llama-server --port 8080`).
+
+**Files changed:**
+
+| File | Change |
+|------|--------|
+| `backend/app/core/config.py` | Added `LLMConfig.local_base_url` (default `http://localhost:8080/v1`) — used when the provider is `llamacpp` and no explicit `base_url` is set. |
+| `backend/app/providers/llm/llamacpp_provider.py` | **New.** `LlamaCppLLMProvider` subclasses `OpenAILLMProvider` (the local server speaks the OpenAI Chat Completions API) and overrides `name`/`display_name` so status and health surfaces read "llama.cpp (Local)" instead of "OpenAI". |
+| `backend/app/providers/llm/openai_provider.py` | Constructor falls back to a placeholder `api_key` (`sk-no-key-required`) — the OpenAI SDK rejects an empty key, but keyless local servers ignore it. |
+| `backend/app/services/orchestrator.py` | `_init_llm_provider()` now branches on `provider`: `llamacpp` builds `LlamaCppLLMProvider` at `base_url or local_base_url`; everything else uses `OpenAILLMProvider` at `base_url or openai_api_base`. |
+| `backend/app/api/routes.py` | **New** `GET /api/llm/health` — reports whether the active LLM endpoint is reachable. Accepts an optional `base_url` query param to probe a specific endpoint (so the settings panel can test a URL before it is applied). |
+| `frontend/src/components/SettingsPanel.vue` | llama.cpp section gains a **Test connection** button + reachable / not-reachable indicator that calls `/api/llm/health`. |
+
+**Verified end-to-end:** with `llama-server` running an 18.4B GGUF on :8080,
+the health probe reports reachable, switching the provider streams chat tokens
+from the local model over the WebSocket, and status shows "llama.cpp (Local)".
+
+### Feature B — Local TTS via Piper
+
+A third TTS provider alongside Edge TTS and ElevenLabs: local neural speech via
+[Piper](https://github.com/OTTOMATIC-IO/piper) (`piper-tts`), running on **CPU**
+(the GPU is reserved for a local llama.cpp model). No API key or network needed
+once a voice model is present.
+
+**Files changed:**
+
+| File | Change |
+|------|--------|
+| `backend/app/providers/tts/piper_provider.py` | **New.** `PiperTTSProvider` implementing `TTSProvider`. Lazy-loads + caches the `PiperVoice` (reloads on voice change), synthesizes the full utterance to a single in-memory WAV via `synthesize_wav`, and runs the CPU-bound call in a thread (`asyncio.to_thread`) so it never blocks the event loop. |
+| `backend/app/core/config.py` | Added `PIPER_VOICES_DIR` (`data/piper_voices/`) and `TTSConfig.piper_voice` (default `en_US-lessac-medium`). |
+| `backend/app/services/orchestrator.py` | `_init_tts_provider()` gains a `piper` branch; `update_config()` routes `tts_voice` to `piper_voice` when the provider is Piper; new `get_voices_for_provider()` lists a provider's voices without switching to it. |
+| `backend/app/api/routes.py` | `/api/tts/voices` accepts an optional `?provider=` param; `/api/providers` lists Piper; `/api/config` returns the Piper voice when Piper is active. |
+| `frontend/src/core/audio.ts` | Playback blob type is now chosen from the audio's magic bytes — `audio/wav` for Piper's RIFF output, `audio/mpeg` otherwise. Previously hardcoded to `audio/mpeg`, which would not play WAV. |
+| `frontend/src/components/SettingsPanel.vue` | Added the "Piper (Local)" option; voices are refetched (per selected provider) when the provider changes, defaulting the voice so Apply never sends a foreign voice id. |
+| `backend/requirements.txt` | Added `piper-tts>=1.4.2`. |
+| `backend/data/piper_voices/README.md` | **New.** Download instructions; models are gitignored (large, not redistributed). |
+
+**Voice models** (`<name>.onnx` + `.onnx.json`) are excluded from the repo and
+downloaded with `python -m piper.download_voices <name> --download-dir data/piper_voices`.
+
+**Verified end-to-end:** Piper synthesizes a valid WAV (~0.7s/sentence on CPU),
+and a full `process_message` run with Piper selected emits `audio_chunk` WAV
+bytes that survive the WebSocket base64 round-trip.
+
+### Feature C — Voice input via Whisper
+
+Speak to the desk mate: a mic button records audio, the backend transcribes it
+with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) on **CPU**, and
+the transcript is sent through the existing chat pipeline. STT is kept decoupled
+via a plain REST endpoint — no new WebSocket message types.
+
+**Files changed:**
+
+| File | Change |
+|------|--------|
+| `backend/app/services/stt.py` | **New.** `WhisperTranscriber` — lazy-loads + caches the faster-whisper model on first use (so startup stays fast), runs the CPU-bound transcribe in a thread (`asyncio.to_thread`), and decodes any ffmpeg-readable audio (WebM/Opus from the browser). |
+| `backend/app/core/config.py` | Added `WHISPER_MODELS_DIR` (`data/whisper_models/`) and `STTConfig` (model `base`, language `en`, `cpu`, `int8`), wired into `AppConfig.stt`. |
+| `backend/app/services/orchestrator.py` | Constructs the transcriber during init (cheap; model is lazy-loaded) and exposes `transcribe()`. |
+| `backend/app/api/routes.py` | **New** `POST /api/transcribe` — takes the raw audio body, returns `{"text": ...}`. |
+| `frontend/src/core/mic.ts` | **New.** `MicRecorder` — `getUserMedia` + `MediaRecorder` capture, returns the recorded blob. |
+| `frontend/src/components/ChatPanel.vue` | Mic button next to Send: click to record (turns red), click to stop → POST to `/api/transcribe` → auto-send the transcript. Surfaces a message if mic permission is denied. |
+| `backend/requirements.txt` | Added `faster-whisper>=1.2.1`. |
+| `backend/data/whisper_models/README.md` | **New.** Notes on auto-download / model sizes; models are gitignored. |
+
+**Models** auto-download into `data/whisper_models/` on first use (gitignored).
+Default is `base` (configurable in `config.yaml`).
+
+**Verified end-to-end:** a Piper-synthesized phrase transcribed back **exactly**
+by Whisper `base` on CPU (~1s), both directly through `orchestrator.transcribe()`
+and over the live `POST /api/transcribe` HTTP endpoint. (Interactive mic capture
+/ permission prompt is confirmed in the running app.)
+
+---
+
 ## [1.1.0] — 2026-07-12 — Phase 2: Draggable Window, Clean Exit, Lip Sync
 
 Branch: `phase-2-dev`

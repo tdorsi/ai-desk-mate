@@ -19,9 +19,12 @@ from ..core.config import (
 )
 from ..providers.base import LLMProvider, TTSProvider
 from ..providers.llm.openai_provider import OpenAILLMProvider
+from ..providers.llm.llamacpp_provider import LlamaCppLLMProvider
 from ..providers.tts.elevenlabs_provider import ElevenLabsTTSProvider
 from ..providers.tts.edge_tts_provider import EdgeTTSProvider
+from ..providers.tts.piper_provider import PiperTTSProvider
 from .dialogue_manager import DialogueManager
+from .stt import WhisperTranscriber
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +53,7 @@ class Orchestrator:
         self._dialogue_manager: Optional[DialogueManager] = None
         self._llm_provider: Optional[LLMProvider] = None
         self._tts_provider: Optional[TTSProvider] = None
+        self._transcriber: Optional[WhisperTranscriber] = None
         self._initialize()
 
     def _initialize(self) -> None:
@@ -68,6 +72,15 @@ class Orchestrator:
         self._init_llm_provider()
         self._init_tts_provider()
 
+        # Speech-to-text (constructed cheaply; the model is lazy-loaded on first use)
+        stt = self._config.stt
+        self._transcriber = WhisperTranscriber(
+            model=stt.model,
+            language=stt.language,
+            device=stt.device,
+            compute_type=stt.compute_type,
+        )
+
         logger.info(
             f"Orchestrator initialized: LLM={self._config.llm.provider}, "
             f"TTS={self._config.tts.provider}, Persona={self._config.persona.name}"
@@ -76,13 +89,21 @@ class Orchestrator:
     def _init_llm_provider(self) -> None:
         """Initialize the LLM provider based on config."""
         cfg = self._config.llm
-        base_url = cfg.base_url or self._settings.openai_api_base
 
-        self._llm_provider = OpenAILLMProvider(
-            api_key=self._settings.openai_api_key,
-            base_url=base_url,
-            model=cfg.model,
-        )
+        if cfg.provider == "llamacpp":
+            # Local llama.cpp server (OpenAI-compatible). Uses the configured
+            # base_url, falling back to the local default; no API key required.
+            self._llm_provider = LlamaCppLLMProvider(
+                api_key=self._settings.openai_api_key,
+                base_url=cfg.base_url or cfg.local_base_url,
+                model=cfg.model,
+            )
+        else:
+            self._llm_provider = OpenAILLMProvider(
+                api_key=self._settings.openai_api_key,
+                base_url=cfg.base_url or self._settings.openai_api_base,
+                model=cfg.model,
+            )
 
     def _init_tts_provider(self) -> None:
         """Initialize the TTS provider based on config."""
@@ -94,6 +115,8 @@ class Orchestrator:
                 voice_id=cfg.elevenlabs_voice_id,
                 model=cfg.elevenlabs_model,
             )
+        elif cfg.provider == "piper":
+            self._tts_provider = PiperTTSProvider(voice=cfg.piper_voice)
         else:
             # Default to Edge TTS (free, no API key)
             self._tts_provider = EdgeTTSProvider(voice=cfg.voice)
@@ -113,6 +136,10 @@ class Orchestrator:
     @property
     def tts_provider(self) -> TTSProvider:
         return self._tts_provider
+
+    async def transcribe(self, audio_bytes: bytes) -> str:
+        """Transcribe voice-input audio to text (see WhisperTranscriber)."""
+        return await self._transcriber.transcribe(audio_bytes)
 
     async def process_message(self, user_message: str) -> AsyncGenerator[dict, None]:
         """
@@ -207,6 +234,8 @@ class Orchestrator:
         if tts_voice:
             if self._config.tts.provider == "elevenlabs":
                 self._config.tts.elevenlabs_voice_id = tts_voice
+            elif self._config.tts.provider == "piper":
+                self._config.tts.piper_voice = tts_voice
             else:
                 self._config.tts.voice = tts_voice
             changed_tts = True
@@ -226,6 +255,24 @@ class Orchestrator:
         # Save config
         save_config(self._config)
         logger.info("Configuration updated and saved")
+
+    async def get_voices_for_provider(self, provider: str) -> list[dict]:
+        """List available voices for a TTS provider without switching to it.
+
+        Lets the settings panel show the correct voices for a provider the user
+        has selected but not yet applied.
+        """
+        if provider == self._config.tts.provider:
+            return await self._tts_provider.get_available_voices()
+        if provider == "piper":
+            return await PiperTTSProvider(voice=self._config.tts.piper_voice).get_available_voices()
+        if provider == "elevenlabs":
+            return await ElevenLabsTTSProvider(
+                api_key=self._settings.elevenlabs_api_key,
+                voice_id=self._config.tts.elevenlabs_voice_id,
+                model=self._config.tts.elevenlabs_model,
+            ).get_available_voices()
+        return await EdgeTTSProvider(voice=self._config.tts.voice).get_available_voices()
 
     def get_available_personas(self) -> list[str]:
         """Get list of available persona names."""

@@ -1,6 +1,6 @@
 # AI Desk Mate
 
-A local AI companion featuring a 2D VTuber-style animated avatar, connected to a modular AI brain backend. Designed to reside on your desktop as an always-on-top overlay, the companion interacts via text (voice input planned for Phase 2+), offering customizable personality, voice, and visual representation.
+A local AI companion featuring a 2D VTuber-style animated avatar, connected to a modular AI brain backend. Designed to reside on your desktop as an always-on-top overlay, the companion interacts via text or voice, offering customizable personality, voice, and visual representation. It can run **fully offline** — local LLM (llama.cpp), local TTS (Piper), and local voice input (Whisper) — see [Local / Offline Mode](#local--offline-mode).
 
 ## Architecture Overview
 
@@ -224,7 +224,9 @@ The frontend includes a settings panel (gear icon) where you can switch provider
 | POST | `/api/config` | Update configuration |
 | GET | `/api/personas` | List available personas |
 | GET | `/api/providers` | List available providers |
-| GET | `/api/tts/voices` | Available TTS voices |
+| GET | `/api/llm/health` | Whether the LLM endpoint is reachable (optional `?base_url=`) |
+| GET | `/api/tts/voices` | Available TTS voices (optional `?provider=`) |
+| POST | `/api/transcribe` | Transcribe raw audio body → `{ "text": ... }` (voice input) |
 | GET | `/api/chat/history` | Conversation history |
 | POST | `/api/chat/clear` | Clear conversation history |
 
@@ -299,6 +301,42 @@ title bar. Version 1.1 adds these controls:
   `POST /api/shutdown` all trigger a graceful shutdown: audio and WebSocket are
   closed, the backend stops, and port 8000 is freed.
 
+## Local / Offline Mode
+
+As of **v1.2**, every part of the pipeline can run locally with no cloud APIs.
+The GPU is reserved for the LLM; TTS and voice input run on CPU.
+
+### Local LLM — llama.cpp
+
+Start any OpenAI-compatible local server, e.g. `llama-server` from llama.cpp:
+
+```bash
+llama-server -m your-model.gguf --port 8080
+```
+
+In the Settings panel, choose **llama.cpp (Local)**, set the base URL
+(`http://localhost:8080/v1` by default), and click **Test connection**. The
+provider streams from the local model exactly like the cloud path.
+
+### Local TTS — Piper
+
+Choose **Piper (Local)** as the TTS provider. Runs on CPU (~sub-second per
+sentence), no API key. Download a voice model once — see
+[`backend/data/piper_voices/README.md`](backend/data/piper_voices/README.md):
+
+```bash
+cd backend
+python -m piper.download_voices en_US-lessac-medium --download-dir data/piper_voices
+```
+
+### Voice input — Whisper
+
+Click the 🎤 button next to Send, speak, then click ⏹ to stop. The recording is
+transcribed on CPU by [faster-whisper](https://github.com/SYSTRAN/faster-whisper)
+and sent as a chat message. The model (default `base`) auto-downloads on first
+use — see [`backend/data/whisper_models/README.md`](backend/data/whisper_models/README.md).
+Model size is configurable in `backend/data/config.yaml` under `stt`.
+
 ## Lip Sync
 
 Version 1.1 ships **working RMS-based lip sync**: as TTS audio plays, the Web
@@ -319,7 +357,7 @@ visible.
 
 - **Phase 1 (MVP):** ✅ Delivered — avatar rendering, streaming chat, TTS, provider abstraction.
 - **Phase 2 (v1.1):** ✅ Delivered — drag-to-move window, system tray + clean exit, working lip sync. Still planned: click-through windows, emotional expressions.
-- **Phase 3:** Local LLM (llama.cpp), local TTS (Piper), voice input (Whisper).
+- **Phase 3 (v1.2):** ✅ Delivered — local LLM (llama.cpp), local TTS (Piper), voice input (Whisper). See [Local / Offline Mode](#local--offline-mode).
 - **Phase 4:** Mobile support (iOS/Android), Raspberry Pi deployment.
 
 ## License
