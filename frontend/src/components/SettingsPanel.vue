@@ -19,6 +19,10 @@ const temperature = ref(0.8);
 const personas = ref<{ name: string; display_name: string }[]>([]);
 const ttsVoices = ref<{ id: string; name: string }[]>([]);
 
+// llama.cpp connection check
+const llmHealth = ref<"idle" | "checking" | "ok" | "fail">("idle");
+const DEFAULT_LOCAL_BASE_URL = "http://localhost:8080/v1";
+
 const llmModels = [
   "gpt-4o-mini",
   "gpt-4o",
@@ -65,6 +69,21 @@ onMounted(async () => {
     console.warn("Could not fetch voices:", e);
   }
 });
+
+async function checkLlmHealth() {
+  llmHealth.value = "checking";
+  const target = llmBaseUrl.value || DEFAULT_LOCAL_BASE_URL;
+  try {
+    const res = await fetch(
+      `http://localhost:8000/api/llm/health?base_url=${encodeURIComponent(target)}`
+    );
+    const data = await res.json();
+    llmHealth.value = data.reachable ? "ok" : "fail";
+  } catch (e) {
+    console.warn("LLM health check failed:", e);
+    llmHealth.value = "fail";
+  }
+}
 
 function applySettings() {
   const config: Record<string, any> = {
@@ -125,6 +144,18 @@ function resetSettings() {
         type="text"
         placeholder="http://localhost:8080/v1"
       />
+      <div style="display: flex; align-items: center; gap: 8px; margin-top: 6px;">
+        <button
+          class="send-button"
+          style="width: auto; padding: 4px 10px; font-size: 12px;"
+          :disabled="llmHealth === 'checking'"
+          @click="checkLlmHealth"
+        >
+          {{ llmHealth === "checking" ? "Checking…" : "Test connection" }}
+        </button>
+        <span v-if="llmHealth === 'ok'" style="color: #34d399; font-size: 12px;">● Reachable</span>
+        <span v-else-if="llmHealth === 'fail'" style="color: #f87171; font-size: 12px;">● Not reachable</span>
+      </div>
     </div>
 
     <!-- Temperature -->

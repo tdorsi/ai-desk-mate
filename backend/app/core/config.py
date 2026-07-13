@@ -23,6 +23,7 @@ class LLMConfig(BaseModel):
     provider: str = "openai"  # openai, llamacpp
     model: str = "gpt-4o-mini"
     base_url: Optional[str] = None  # For OpenAI-compatible endpoints (llama.cpp)
+    local_base_url: str = "http://localhost:8080/v1"  # Default llama.cpp server endpoint
     temperature: float = 0.8
     max_tokens: int = 1024
     streaming: bool = True

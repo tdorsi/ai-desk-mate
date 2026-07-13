@@ -134,6 +134,33 @@ async def get_providers():
     }
 
 
+@router.get("/llm/health")
+async def llm_health(base_url: str | None = None):
+    """Report whether an OpenAI-compatible LLM endpoint is reachable.
+
+    With no arguments, checks the currently active LLM provider. Pass `base_url`
+    to probe a specific endpoint (e.g. a llama.cpp server URL typed into the
+    settings panel before it has been applied).
+    """
+    orchestrator = get_orchestrator()
+
+    if base_url:
+        from ..providers.llm.llamacpp_provider import LlamaCppLLMProvider
+        probe = LlamaCppLLMProvider(
+            api_key="",
+            base_url=base_url,
+            model=orchestrator.config.llm.model,
+        )
+        return {"base_url": base_url, "reachable": await probe.is_available()}
+
+    provider = orchestrator.llm_provider
+    return {
+        "provider": provider.name,
+        "display_name": provider.display_name,
+        "reachable": await provider.is_available(),
+    }
+
+
 @router.get("/tts/voices")
 async def get_tts_voices():
     """Get available voices for the current TTS provider."""

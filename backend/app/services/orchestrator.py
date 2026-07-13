@@ -19,6 +19,7 @@ from ..core.config import (
 )
 from ..providers.base import LLMProvider, TTSProvider
 from ..providers.llm.openai_provider import OpenAILLMProvider
+from ..providers.llm.llamacpp_provider import LlamaCppLLMProvider
 from ..providers.tts.elevenlabs_provider import ElevenLabsTTSProvider
 from ..providers.tts.edge_tts_provider import EdgeTTSProvider
 from .dialogue_manager import DialogueManager
@@ -76,13 +77,21 @@ class Orchestrator:
     def _init_llm_provider(self) -> None:
         """Initialize the LLM provider based on config."""
         cfg = self._config.llm
-        base_url = cfg.base_url or self._settings.openai_api_base
 
-        self._llm_provider = OpenAILLMProvider(
-            api_key=self._settings.openai_api_key,
-            base_url=base_url,
-            model=cfg.model,
-        )
+        if cfg.provider == "llamacpp":
+            # Local llama.cpp server (OpenAI-compatible). Uses the configured
+            # base_url, falling back to the local default; no API key required.
+            self._llm_provider = LlamaCppLLMProvider(
+                api_key=self._settings.openai_api_key,
+                base_url=cfg.base_url or cfg.local_base_url,
+                model=cfg.model,
+            )
+        else:
+            self._llm_provider = OpenAILLMProvider(
+                api_key=self._settings.openai_api_key,
+                base_url=cfg.base_url or self._settings.openai_api_base,
+                model=cfg.model,
+            )
 
     def _init_tts_provider(self) -> None:
         """Initialize the TTS provider based on config."""

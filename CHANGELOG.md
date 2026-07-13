@@ -1,5 +1,34 @@
 # AI Desk Mate — Changelog
 
+## [Unreleased] — Phase 3: Local-First Inference (v1.2.0, in progress)
+
+Branch: `v1.2.0-phase-3`. All paths relative to `ai-desk-mate/`.
+
+### Feature A — Local LLM via llama.cpp
+
+The `llamacpp` provider option existed in config and the settings UI but was
+never wired up — `Orchestrator._init_llm_provider()` always built an
+`OpenAILLMProvider` regardless of the selected provider. Local LLM now works as a
+first-class provider, pointed at any OpenAI-compatible local server
+(`llama-server --port 8080`).
+
+**Files changed:**
+
+| File | Change |
+|------|--------|
+| `backend/app/core/config.py` | Added `LLMConfig.local_base_url` (default `http://localhost:8080/v1`) — used when the provider is `llamacpp` and no explicit `base_url` is set. |
+| `backend/app/providers/llm/llamacpp_provider.py` | **New.** `LlamaCppLLMProvider` subclasses `OpenAILLMProvider` (the local server speaks the OpenAI Chat Completions API) and overrides `name`/`display_name` so status and health surfaces read "llama.cpp (Local)" instead of "OpenAI". |
+| `backend/app/providers/llm/openai_provider.py` | Constructor falls back to a placeholder `api_key` (`sk-no-key-required`) — the OpenAI SDK rejects an empty key, but keyless local servers ignore it. |
+| `backend/app/services/orchestrator.py` | `_init_llm_provider()` now branches on `provider`: `llamacpp` builds `LlamaCppLLMProvider` at `base_url or local_base_url`; everything else uses `OpenAILLMProvider` at `base_url or openai_api_base`. |
+| `backend/app/api/routes.py` | **New** `GET /api/llm/health` — reports whether the active LLM endpoint is reachable. Accepts an optional `base_url` query param to probe a specific endpoint (so the settings panel can test a URL before it is applied). |
+| `frontend/src/components/SettingsPanel.vue` | llama.cpp section gains a **Test connection** button + reachable / not-reachable indicator that calls `/api/llm/health`. |
+
+**Verified end-to-end:** with `llama-server` running an 18.4B GGUF on :8080,
+the health probe reports reachable, switching the provider streams chat tokens
+from the local model over the WebSocket, and status shows "llama.cpp (Local)".
+
+---
+
 ## [1.1.0] — 2026-07-12 — Phase 2: Draggable Window, Clean Exit, Lip Sync
 
 Branch: `phase-2-dev`
