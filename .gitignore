@@ -52,5 +52,9 @@ frontend/public/live2dcubismcore.min.js
 frontend/public/live2d/*
 !frontend/public/live2d/README.md
 
+# Piper TTS voice models — downloaded separately (large). See its README.
+backend/data/piper_voices/*
+!backend/data/piper_voices/README.md
+
 # Packaged snapshots
 *.tar.gz

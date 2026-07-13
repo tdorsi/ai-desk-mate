@@ -58,7 +58,11 @@ async def get_config():
         },
         "tts": {
             "provider": config.tts.provider,
-            "voice": config.tts.voice if config.tts.provider == "edge_tts" else config.tts.elevenlabs_voice_id,
+            "voice": (
+                config.tts.elevenlabs_voice_id if config.tts.provider == "elevenlabs"
+                else config.tts.piper_voice if config.tts.provider == "piper"
+                else config.tts.voice
+            ),
         },
         "persona": {
             "name": config.persona.name,
@@ -130,6 +134,12 @@ async def get_providers():
                 "display_name": "ElevenLabs",
                 "requires_api_key": True,
             },
+            {
+                "name": "piper",
+                "display_name": "Piper (Local)",
+                "requires_api_key": False,
+                "note": "Runs locally on CPU. Requires a voice model in data/piper_voices/ (see its README).",
+            },
         ],
     }
 
@@ -162,11 +172,17 @@ async def llm_health(base_url: str | None = None):
 
 
 @router.get("/tts/voices")
-async def get_tts_voices():
-    """Get available voices for the current TTS provider."""
+async def get_tts_voices(provider: str | None = None):
+    """Get available voices for a TTS provider.
+
+    Defaults to the active provider. Pass `provider` to list another provider's
+    voices (so the settings panel can populate voices for a selection that has
+    not been applied yet).
+    """
     orchestrator = get_orchestrator()
-    voices = await orchestrator.tts_provider.get_available_voices()
-    return voices
+    if provider:
+        return await orchestrator.get_voices_for_provider(provider)
+    return await orchestrator.tts_provider.get_available_voices()
 
 
 @router.post("/shutdown")

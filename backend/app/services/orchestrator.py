@@ -22,6 +22,7 @@ from ..providers.llm.openai_provider import OpenAILLMProvider
 from ..providers.llm.llamacpp_provider import LlamaCppLLMProvider
 from ..providers.tts.elevenlabs_provider import ElevenLabsTTSProvider
 from ..providers.tts.edge_tts_provider import EdgeTTSProvider
+from ..providers.tts.piper_provider import PiperTTSProvider
 from .dialogue_manager import DialogueManager
 
 logger = logging.getLogger(__name__)
@@ -103,6 +104,8 @@ class Orchestrator:
                 voice_id=cfg.elevenlabs_voice_id,
                 model=cfg.elevenlabs_model,
             )
+        elif cfg.provider == "piper":
+            self._tts_provider = PiperTTSProvider(voice=cfg.piper_voice)
         else:
             # Default to Edge TTS (free, no API key)
             self._tts_provider = EdgeTTSProvider(voice=cfg.voice)
@@ -216,6 +219,8 @@ class Orchestrator:
         if tts_voice:
             if self._config.tts.provider == "elevenlabs":
                 self._config.tts.elevenlabs_voice_id = tts_voice
+            elif self._config.tts.provider == "piper":
+                self._config.tts.piper_voice = tts_voice
             else:
                 self._config.tts.voice = tts_voice
             changed_tts = True
@@ -235,6 +240,24 @@ class Orchestrator:
         # Save config
         save_config(self._config)
         logger.info("Configuration updated and saved")
+
+    async def get_voices_for_provider(self, provider: str) -> list[dict]:
+        """List available voices for a TTS provider without switching to it.
+
+        Lets the settings panel show the correct voices for a provider the user
+        has selected but not yet applied.
+        """
+        if provider == self._config.tts.provider:
+            return await self._tts_provider.get_available_voices()
+        if provider == "piper":
+            return await PiperTTSProvider(voice=self._config.tts.piper_voice).get_available_voices()
+        if provider == "elevenlabs":
+            return await ElevenLabsTTSProvider(
+                api_key=self._settings.elevenlabs_api_key,
+                voice_id=self._config.tts.elevenlabs_voice_id,
+                model=self._config.tts.elevenlabs_model,
+            ).get_available_voices()
+        return await EdgeTTSProvider(voice=self._config.tts.voice).get_available_voices()
 
     def get_available_personas(self) -> list[str]:
         """Get list of available persona names."""

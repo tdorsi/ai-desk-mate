@@ -27,6 +27,33 @@ first-class provider, pointed at any OpenAI-compatible local server
 the health probe reports reachable, switching the provider streams chat tokens
 from the local model over the WebSocket, and status shows "llama.cpp (Local)".
 
+### Feature B — Local TTS via Piper
+
+A third TTS provider alongside Edge TTS and ElevenLabs: local neural speech via
+[Piper](https://github.com/OTTOMATIC-IO/piper) (`piper-tts`), running on **CPU**
+(the GPU is reserved for a local llama.cpp model). No API key or network needed
+once a voice model is present.
+
+**Files changed:**
+
+| File | Change |
+|------|--------|
+| `backend/app/providers/tts/piper_provider.py` | **New.** `PiperTTSProvider` implementing `TTSProvider`. Lazy-loads + caches the `PiperVoice` (reloads on voice change), synthesizes the full utterance to a single in-memory WAV via `synthesize_wav`, and runs the CPU-bound call in a thread (`asyncio.to_thread`) so it never blocks the event loop. |
+| `backend/app/core/config.py` | Added `PIPER_VOICES_DIR` (`data/piper_voices/`) and `TTSConfig.piper_voice` (default `en_US-lessac-medium`). |
+| `backend/app/services/orchestrator.py` | `_init_tts_provider()` gains a `piper` branch; `update_config()` routes `tts_voice` to `piper_voice` when the provider is Piper; new `get_voices_for_provider()` lists a provider's voices without switching to it. |
+| `backend/app/api/routes.py` | `/api/tts/voices` accepts an optional `?provider=` param; `/api/providers` lists Piper; `/api/config` returns the Piper voice when Piper is active. |
+| `frontend/src/core/audio.ts` | Playback blob type is now chosen from the audio's magic bytes — `audio/wav` for Piper's RIFF output, `audio/mpeg` otherwise. Previously hardcoded to `audio/mpeg`, which would not play WAV. |
+| `frontend/src/components/SettingsPanel.vue` | Added the "Piper (Local)" option; voices are refetched (per selected provider) when the provider changes, defaulting the voice so Apply never sends a foreign voice id. |
+| `backend/requirements.txt` | Added `piper-tts>=1.4.2`. |
+| `backend/data/piper_voices/README.md` | **New.** Download instructions; models are gitignored (large, not redistributed). |
+
+**Voice models** (`<name>.onnx` + `.onnx.json`) are excluded from the repo and
+downloaded with `python -m piper.download_voices <name> --download-dir data/piper_voices`.
+
+**Verified end-to-end:** Piper synthesizes a valid WAV (~0.7s/sentence on CPU),
+and a full `process_message` run with Piper selected emits `audio_chunk` WAV
+bytes that survive the WebSocket base64 round-trip.
+
 ---
 
 ## [1.1.0] — 2026-07-12 — Phase 2: Draggable Window, Clean Exit, Lip Sync

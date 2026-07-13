@@ -15,6 +15,7 @@ from pydantic_settings import BaseSettings
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 DATA_DIR = BASE_DIR / "data"
 PERSONAS_DIR = DATA_DIR / "personas"
+PIPER_VOICES_DIR = DATA_DIR / "piper_voices"
 CONFIG_FILE = DATA_DIR / "config.yaml"
 
 
@@ -31,10 +32,11 @@ class LLMConfig(BaseModel):
 
 class TTSConfig(BaseModel):
     """TTS provider configuration."""
-    provider: str = "edge_tts"  # elevenlabs, edge_tts
+    provider: str = "edge_tts"  # elevenlabs, edge_tts, piper
     voice: str = "en-US-AvaNeural"  # Default Edge TTS voice
     elevenlabs_voice_id: str = "21m00Tcm4TlvDq8ikWAM"  # Rachel
     elevenlabs_model: str = "eleven_monolingual_v1"
+    piper_voice: str = "en_US-lessac-medium"  # Piper voice model name (in piper_voices/)
     speed: float = 1.0
 
 

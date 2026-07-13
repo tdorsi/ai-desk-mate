@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from "vue";
+import { ref, watch, onMounted } from "vue";
 import { wsClient } from "../core/websocket";
 
 const emit = defineEmits<{
@@ -59,14 +59,29 @@ onMounted(async () => {
     console.warn("Could not fetch personas:", e);
   }
 
-  // Fetch TTS voices
+  // Fetch TTS voices for the current provider
+  await fetchVoices(ttsProvider.value);
+});
+
+async function fetchVoices(provider: string) {
   try {
-    const voicesRes = await fetch("http://localhost:8000/api/tts/voices");
+    const voicesRes = await fetch(
+      `http://localhost:8000/api/tts/voices?provider=${encodeURIComponent(provider)}`
+    );
     if (voicesRes.ok) {
       ttsVoices.value = await voicesRes.json();
     }
   } catch (e) {
     console.warn("Could not fetch voices:", e);
+  }
+}
+
+// When the provider changes, load that provider's voices and default the
+// selection to its first voice so Apply never sends a foreign voice id.
+watch(ttsProvider, async (provider) => {
+  await fetchVoices(provider);
+  if (ttsVoices.value.length && !ttsVoices.value.some((v) => v.id === ttsVoice.value)) {
+    ttsVoice.value = ttsVoices.value[0].id;
   }
 });
 
@@ -177,6 +192,7 @@ function resetSettings() {
       <select v-model="ttsProvider">
         <option value="edge_tts">Edge TTS (Free)</option>
         <option value="elevenlabs">ElevenLabs</option>
+        <option value="piper">Piper (Local)</option>
       </select>
     </div>
 
