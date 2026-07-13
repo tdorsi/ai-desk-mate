@@ -24,6 +24,7 @@ from ..providers.tts.elevenlabs_provider import ElevenLabsTTSProvider
 from ..providers.tts.edge_tts_provider import EdgeTTSProvider
 from ..providers.tts.piper_provider import PiperTTSProvider
 from .dialogue_manager import DialogueManager
+from .stt import WhisperTranscriber
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,7 @@ class Orchestrator:
         self._dialogue_manager: Optional[DialogueManager] = None
         self._llm_provider: Optional[LLMProvider] = None
         self._tts_provider: Optional[TTSProvider] = None
+        self._transcriber: Optional[WhisperTranscriber] = None
         self._initialize()
 
     def _initialize(self) -> None:
@@ -69,6 +71,15 @@ class Orchestrator:
         # Initialize providers
         self._init_llm_provider()
         self._init_tts_provider()
+
+        # Speech-to-text (constructed cheaply; the model is lazy-loaded on first use)
+        stt = self._config.stt
+        self._transcriber = WhisperTranscriber(
+            model=stt.model,
+            language=stt.language,
+            device=stt.device,
+            compute_type=stt.compute_type,
+        )
 
         logger.info(
             f"Orchestrator initialized: LLM={self._config.llm.provider}, "
@@ -125,6 +136,10 @@ class Orchestrator:
     @property
     def tts_provider(self) -> TTSProvider:
         return self._tts_provider
+
+    async def transcribe(self, audio_bytes: bytes) -> str:
+        """Transcribe voice-input audio to text (see WhisperTranscriber)."""
+        return await self._transcriber.transcribe(audio_bytes)
 
     async def process_message(self, user_message: str) -> AsyncGenerator[dict, None]:
         """

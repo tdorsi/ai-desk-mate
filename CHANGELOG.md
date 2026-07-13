@@ -54,6 +54,34 @@ downloaded with `python -m piper.download_voices <name> --download-dir data/pipe
 and a full `process_message` run with Piper selected emits `audio_chunk` WAV
 bytes that survive the WebSocket base64 round-trip.
 
+### Feature C — Voice input via Whisper
+
+Speak to the desk mate: a mic button records audio, the backend transcribes it
+with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) on **CPU**, and
+the transcript is sent through the existing chat pipeline. STT is kept decoupled
+via a plain REST endpoint — no new WebSocket message types.
+
+**Files changed:**
+
+| File | Change |
+|------|--------|
+| `backend/app/services/stt.py` | **New.** `WhisperTranscriber` — lazy-loads + caches the faster-whisper model on first use (so startup stays fast), runs the CPU-bound transcribe in a thread (`asyncio.to_thread`), and decodes any ffmpeg-readable audio (WebM/Opus from the browser). |
+| `backend/app/core/config.py` | Added `WHISPER_MODELS_DIR` (`data/whisper_models/`) and `STTConfig` (model `base`, language `en`, `cpu`, `int8`), wired into `AppConfig.stt`. |
+| `backend/app/services/orchestrator.py` | Constructs the transcriber during init (cheap; model is lazy-loaded) and exposes `transcribe()`. |
+| `backend/app/api/routes.py` | **New** `POST /api/transcribe` — takes the raw audio body, returns `{"text": ...}`. |
+| `frontend/src/core/mic.ts` | **New.** `MicRecorder` — `getUserMedia` + `MediaRecorder` capture, returns the recorded blob. |
+| `frontend/src/components/ChatPanel.vue` | Mic button next to Send: click to record (turns red), click to stop → POST to `/api/transcribe` → auto-send the transcript. Surfaces a message if mic permission is denied. |
+| `backend/requirements.txt` | Added `faster-whisper>=1.2.1`. |
+| `backend/data/whisper_models/README.md` | **New.** Notes on auto-download / model sizes; models are gitignored. |
+
+**Models** auto-download into `data/whisper_models/` on first use (gitignored).
+Default is `base` (configurable in `config.yaml`).
+
+**Verified end-to-end:** a Piper-synthesized phrase transcribed back **exactly**
+by Whisper `base` on CPU (~1s), both directly through `orchestrator.transcribe()`
+and over the live `POST /api/transcribe` HTTP endpoint. (Interactive mic capture
+/ permission prompt is confirmed in the running app.)
+
 ---
 
 ## [1.1.0] — 2026-07-12 — Phase 2: Draggable Window, Clean Exit, Lip Sync

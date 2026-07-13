@@ -56,5 +56,9 @@ frontend/public/live2d/*
 backend/data/piper_voices/*
 !backend/data/piper_voices/README.md
 
+# Whisper (faster-whisper) STT models — auto-downloaded (large). See its README.
+backend/data/whisper_models/*
+!backend/data/whisper_models/README.md
+
 # Packaged snapshots
 *.tar.gz

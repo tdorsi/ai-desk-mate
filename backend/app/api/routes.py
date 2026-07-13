@@ -10,7 +10,7 @@ import logging
 import os
 import signal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
 from ..core.config import load_config, list_personas, load_persona
 from ..models.schemas import (
@@ -183,6 +183,23 @@ async def get_tts_voices(provider: str | None = None):
     if provider:
         return await orchestrator.get_voices_for_provider(provider)
     return await orchestrator.tts_provider.get_available_voices()
+
+
+@router.post("/transcribe")
+async def transcribe(request: Request):
+    """Transcribe voice-input audio to text.
+
+    The request body is the raw recorded audio (any ffmpeg-decodable format,
+    e.g. the WebM/Opus produced by the browser's MediaRecorder). Returns the
+    transcript; the frontend then sends it through the normal chat WebSocket.
+    """
+    audio = await request.body()
+    if not audio:
+        raise HTTPException(status_code=400, detail="Empty audio body")
+
+    orchestrator = get_orchestrator()
+    text = await orchestrator.transcribe(audio)
+    return {"text": text}
 
 
 @router.post("/shutdown")

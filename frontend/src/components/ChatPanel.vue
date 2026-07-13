@@ -2,6 +2,7 @@
 import { ref, nextTick, onMounted, onUnmounted, watch } from "vue";
 import { wsClient } from "../core/websocket";
 import { audioManager } from "../core/audio";
+import { MicRecorder } from "../core/mic";
 
 interface Message {
   role: "user" | "assistant" | "system";
@@ -18,6 +19,11 @@ const isGenerating = ref(false);
 const messagesContainer = ref<HTMLDivElement | null>(null);
 const currentAssistantMessage = ref("");
 const audioChunks = ref<string[]>([]);
+
+// Voice input (mic → /api/transcribe → chat)
+const micRecorder = new MicRecorder();
+const isRecording = ref(false);
+const isTranscribing = ref(false);
 
 onMounted(() => {
   // Handle greeting/status messages
@@ -84,6 +90,49 @@ function sendMessage() {
   scrollToBottom();
 }
 
+async function toggleMic() {
+  if (!props.connected || isGenerating.value || isTranscribing.value) return;
+
+  // Currently recording → stop, transcribe, and send the transcript as a chat.
+  if (isRecording.value) {
+    isRecording.value = false;
+    isTranscribing.value = true;
+    try {
+      const blob = await micRecorder.stop();
+      const res = await fetch("http://localhost:8000/api/transcribe", {
+        method: "POST",
+        headers: { "Content-Type": blob.type || "audio/webm" },
+        body: blob,
+      });
+      if (res.ok) {
+        const text = ((await res.json()).text || "").trim();
+        if (text) {
+          inputText.value = text;
+          sendMessage();
+        }
+      }
+    } catch (e) {
+      console.error("Transcription failed:", e);
+    } finally {
+      isTranscribing.value = false;
+    }
+    return;
+  }
+
+  // Not recording → request the mic and start.
+  try {
+    await micRecorder.start();
+    isRecording.value = true;
+  } catch (e) {
+    console.error("Microphone access failed:", e);
+    messages.value.push({
+      role: "system",
+      content: "Microphone unavailable or permission denied.",
+    });
+    scrollToBottom();
+  }
+}
+
 function handleKeydown(event: KeyboardEvent) {
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
@@ -132,6 +181,15 @@ function clearChat() {
         :disabled="!connected || isGenerating"
         @keydown="handleKeydown"
       />
+      <button
+        class="send-button"
+        :style="isRecording ? 'background: #dc2626;' : ''"
+        :disabled="!connected || isGenerating || isTranscribing"
+        :title="isRecording ? 'Stop and send' : 'Record voice'"
+        @click="toggleMic"
+      >
+        {{ isRecording ? "⏹" : isTranscribing ? "…" : "🎤" }}
+      </button>
       <button
         class="send-button"
         :disabled="!connected || isGenerating || !inputText.trim()"

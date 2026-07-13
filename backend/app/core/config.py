@@ -16,6 +16,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent.parent
 DATA_DIR = BASE_DIR / "data"
 PERSONAS_DIR = DATA_DIR / "personas"
 PIPER_VOICES_DIR = DATA_DIR / "piper_voices"
+WHISPER_MODELS_DIR = DATA_DIR / "whisper_models"
 CONFIG_FILE = DATA_DIR / "config.yaml"
 
 
@@ -40,6 +41,14 @@ class TTSConfig(BaseModel):
     speed: float = 1.0
 
 
+class STTConfig(BaseModel):
+    """Speech-to-text (voice input) configuration."""
+    model: str = "base"  # faster-whisper: tiny, base, small, medium, large-v3
+    language: Optional[str] = "en"  # None = autodetect
+    device: str = "cpu"  # CPU — the GPU is reserved for a local LLM
+    compute_type: str = "int8"  # int8 is fast + light on CPU
+
+
 class PersonaConfig(BaseModel):
     """Persona configuration."""
     name: str = "default"
@@ -52,6 +61,7 @@ class AppConfig(BaseModel):
     """Main application configuration."""
     llm: LLMConfig = LLMConfig()
     tts: TTSConfig = TTSConfig()
+    stt: STTConfig = STTConfig()
     persona: PersonaConfig = PersonaConfig()
     max_history_length: int = 50
 
