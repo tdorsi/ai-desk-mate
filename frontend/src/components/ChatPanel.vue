@@ -9,6 +9,36 @@ interface Message {
   content: string;
 }
 
+/**
+ * Emotion-tag rendering.
+ *
+ * The model replies with inline tags like "[giggles]" instead of emoji (see
+ * backend/app/core/emotion_tags.py). In the chat display those tags are
+ * rendered as subtle styled chips rather than raw bracket text. Parsing
+ * splits the message into text/tag segments (no v-html — content stays
+ * plain text, so there is no injection risk).
+ */
+interface Segment {
+  type: "text" | "tag";
+  value: string;
+}
+
+// Mirrors EMOTION_TAG_RE on the backend: 1-3 lowercase words in brackets.
+const EMOTION_TAG_RE = /\[([a-z]+(?:[ -][a-z]+){0,2})\]/g;
+
+function segmentMessage(content: string): Segment[] {
+  const segments: Segment[] = [];
+  let last = 0;
+  for (const match of content.matchAll(EMOTION_TAG_RE)) {
+    const idx = match.index ?? 0;
+    if (idx > last) segments.push({ type: "text", value: content.slice(last, idx) });
+    segments.push({ type: "tag", value: match[1] });
+    last = idx + match[0].length;
+  }
+  if (last < content.length) segments.push({ type: "text", value: content.slice(last) });
+  return segments;
+}
+
 const props = defineProps<{
   connected: boolean;
 }>();
@@ -165,7 +195,14 @@ function clearChat() {
         :key="index"
         :class="['message', msg.role]"
       >
-        {{ msg.content }}
+        <!-- Assistant messages: render [emotion] tags as subtle chips -->
+        <template v-if="msg.role === 'assistant'">
+          <template v-for="(seg, i) in segmentMessage(msg.content)" :key="i">
+            <span v-if="seg.type === 'tag'" class="emotion-chip">{{ seg.value }}</span>
+            <template v-else>{{ seg.value }}</template>
+          </template>
+        </template>
+        <template v-else>{{ msg.content }}</template>
       </div>
       <div v-if="isGenerating && !currentAssistantMessage" class="message system">
         Thinking...

@@ -164,14 +164,43 @@ export class Live2DRenderer {
   }
 
   /**
-   * Trigger an expression/motion on the model.
+   * Trigger an expression/motion for an emotion (happy, sad, surprised,
+   * thinking, angry — the buckets emitted by the backend's emotion-tag
+   * detection).
+   *
+   * Models with .exp3.json expression files get the expression by name.
+   * Models without expressions (e.g. the free Hiyori sample, which ships
+   * motions only) fall back to playing a motion so the emotion is still
+   * visibly acknowledged.
    */
   setExpression(expression: string): void {
     if (!this.model) return;
 
     try {
-      // Try to set expression by name
-      this.model.expression(expression);
+      const settings = this.model.internalModel?.settings;
+      const hasExpressions = (settings?.expressions?.length ?? 0) > 0;
+
+      if (hasExpressions) {
+        this.model.expression(expression);
+        return;
+      }
+
+      // No expression files: react with a motion instead. Prefer a group
+      // named after the emotion (e.g. "Happy"), fall back to "TapBody",
+      // then "Idle", using whatever the model actually defines.
+      const motionGroups = Object.keys(
+        settings?.motions ?? {}
+      );
+      const capitalized = expression.charAt(0).toUpperCase() + expression.slice(1);
+      const group =
+        motionGroups.find((g) => g.toLowerCase() === expression.toLowerCase()) ??
+        (motionGroups.includes("TapBody") ? "TapBody" : undefined) ??
+        (motionGroups.includes("Tap") ? "Tap" : undefined) ??
+        (motionGroups.includes("Idle") ? "Idle" : undefined);
+      if (group) {
+        console.debug(`[Live2D] Emotion '${expression}' → motion group '${group}' (no expressions in model; tried '${capitalized}')`);
+        this.model.motion(group);
+      }
     } catch (e) {
       console.warn(`[Live2D] Expression '${expression}' not found`);
     }
