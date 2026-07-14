@@ -75,13 +75,14 @@ function handleResize() {
 </template>
 
 <style scoped>
+/* Fill the flex .avatar-zone parent completely.
+   position: relative (not absolute) keeps this element in the flex flow
+   so the zone's height is correctly reported to the ResizeObserver and
+   to getBoundingClientRect() at init time. */
 .avatar-container {
-  position: absolute;
-  top: 0;
-  left: 0;
+  position: relative;
   width: 100%;
   height: 100%;
-  z-index: 1;
 }
 
 canvas {

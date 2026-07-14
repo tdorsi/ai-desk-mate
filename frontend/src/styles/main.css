@@ -33,11 +33,13 @@ html, body, #app {
   position: relative;
 }
 
-/* Avatar canvas container */
+/* Avatar canvas container.
+   Lives inside .avatar-zone which is a flex child (flex: 2).  It must fill
+   that zone completely, so position: relative + width/height: 100% is the
+   correct model here — not position: absolute, which would take the element
+   out of flow and make it invisible to the flex algorithm. */
 .avatar-container {
-  position: absolute;
-  top: 0;
-  left: 0;
+  position: relative;
   width: 100%;
   height: 100%;
   z-index: 1;
@@ -46,6 +48,9 @@ html, body, #app {
 
 .avatar-container canvas {
   pointer-events: auto;
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 /* Chat panel — trading-card layout.

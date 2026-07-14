@@ -99,18 +99,34 @@ export class Live2DRenderer {
   }
 
   /**
-   * Fit the model within the given dimensions.
+   * Fit the model within the avatar zone.
+   *
+   * Strategy: scale based on container HEIGHT so the full character (or at
+   * least head + upper body) is always visible regardless of window width.
+   * Using Math.min of both dimensions caused the model to fill the width on
+   * portrait windows, zooming into the torso and hiding the face.
+   *
+   * The model is anchored at (0.5, 0) — the horizontal centre, top edge —
+   * and positioned at the top-centre of the zone with a small top margin.
+   * This keeps the face in the upper portion of the avatar zone as intended
+   * by the trading-card layout.
    */
   private fitModel(width: number, height: number): void {
     if (!this.model) return;
 
-    const modelWidth = this.model.width;
     const modelHeight = this.model.height;
-    const scale = Math.min(width / modelWidth, height / modelHeight) * 0.8;
 
+    // Scale so the model fills 90 % of the zone height.
+    const scale = (height / modelHeight) * 0.9;
+
+    // Anchor at horizontal centre, top edge of the model so Y=topMargin
+    // places the head near the top of the zone.
+    this.model.anchor.set(0.5, 0);
     this.model.scale.set(scale);
     this.model.x = width / 2;
-    this.model.y = height / 2 + (modelHeight * scale * 0.1);
+    // Small top margin (2 % of zone height) so the model isn't flush with
+    // the window edge.
+    this.model.y = height * 0.02;
   }
 
   /**
