@@ -99,42 +99,47 @@ export class Live2DRenderer {
   }
 
   /**
-   * Fit the model within the avatar zone.
+   * Fit the model within the avatar zone for a portrait / bust framing.
    *
-   * Strategy: scale based on container HEIGHT so the full character (or at
-   * least head + upper body) is always visible regardless of window width.
-   * Using Math.min of both dimensions caused the model to fill the width on
-   * portrait windows, zooming into the torso and hiding the face.
+   * Two things have to be right here:
    *
-   * The model is anchored at (0.5, 0) — the horizontal centre, top edge —
-   * and positioned at the top-centre of the zone with a small top margin.
-   * This keeps the face in the upper portion of the avatar zone as intended
-   * by the trading-card layout.
+   * 1. Idempotency. In pixi-live2d-display `model.width`/`model.height` reflect
+   *    the CURRENT scale, and fitModel runs at init AND on every resize
+   *    (window + ResizeObserver, which fires once on observe()). Reading the
+   *    already-scaled size and re-deriving scale compounds across calls,
+   *    driving scale toward 1.0 and blowing the model up until only the top of
+   *    the head shows. Resetting scale to 1 before measuring makes fitModel
+   *    idempotent — the same width/height always yields the same fit.
+   *
+   * 2. Framing. Live2D models store their content centred in their internal
+   *    canvas (empty headroom above the head, footroom below the feet), so a
+   *    centre anchor (0.5, 0.5) matches where the character actually lives. A
+   *    base Math.min fit zoomed by 1.4 gives a portrait/bust shot (legs
+   *    cropped at the bottom, which is the intended desk-mate look), and
+   *    placing the centre slightly above the zone middle (0.45 * height) sits
+   *    the face in the upper portion of the avatar zone.
    */
   private fitModel(width: number, height: number): void {
     if (!this.model) return;
 
-    // Measure the model's INTRINSIC (unscaled) height. In pixi-live2d-display
-    // model.height reflects the current scale, so reset scale to 1 before
-    // reading it. Otherwise every fitModel call compounds: fitModel runs at
-    // init AND on each resize (window + ResizeObserver, which fires once on
-    // observe()), so reading the already-scaled height blows the model up
-    // until only the top of the head is visible. Resetting first makes
-    // fitModel idempotent — the same width/height always yields the same fit.
+    // Reset scale before measuring so the intrinsic (unscaled) size is used
+    // every call — see idempotency note above.
     this.model.scale.set(1);
+    const intrinsicWidth = this.model.width || 1;
     const intrinsicHeight = this.model.height || 1;
 
-    // Scale so the model fills 90 % of the zone height.
-    const scale = (height / intrinsicHeight) * 0.9;
+    // Base fit (neither dimension overflows) zoomed by 1.4 for a portrait /
+    // bust framing.
+    const scale = Math.min(width / intrinsicWidth, height / intrinsicHeight) * 1.4;
 
-    // Anchor at horizontal centre, top edge of the model so Y=topMargin
-    // places the head near the top of the zone.
-    this.model.anchor.set(0.5, 0);
+    // Centre anchor matches the centre of the model's internal canvas. Place
+    // the centre below the zone middle so the head sits lower with headroom
+    // above — at 0.45 the face was flush with the top and idle breathing /
+    // fidget motion pushed the eyes out of frame.
+    this.model.anchor.set(0.5, 0.5);
     this.model.scale.set(scale);
     this.model.x = width / 2;
-    // Small top margin (2 % of zone height) so the model isn't flush with
-    // the window edge.
-    this.model.y = height * 0.02;
+    this.model.y = height * 0.6;
   }
 
   /**
