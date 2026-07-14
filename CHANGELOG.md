@@ -1,8 +1,8 @@
 # AI Desk Mate — Changelog
 
-## [Unreleased] — 2026-07-13 — UX Refinements: Trading Card Layout & Emotion Tags
+## [1.3.1] — 2026-07-13 — UX Refinements: Trading Card Layout & Emotion Tags
 
-Branch: `ux-refinements`. All paths relative to `ai-desk-mate/`.
+Branch: `v1.3.1-ux-refinements`. All paths relative to `ai-desk-mate/`.
 
 ### Refinement 1 — Trading Card Layout
 
@@ -69,6 +69,16 @@ keyword fallback covers untagged responses, but emoji that slip through will
 still be read by TTS). ElevenLabs' tag rendering is model-dependent (v2/v3
 expressive models honour more tags than older ones); unrenderable tags are
 ignored rather than read aloud.
+
+### Post-test fixes
+
+Cleanup found while testing the layout above:
+
+| File | Fix |
+|------|-----|
+| `frontend/src/render/live2d.ts` | Avatar fit-to-height scaling. `fitModel()` used `Math.min(width/…, height/…) * 0.8`, which on a portrait window filled the width and zoomed into the torso, hiding the face. Now scales by height (`height/modelHeight * 0.9`) with anchor `(0.5, 0)` and a 2% top margin, keeping the face in the upper avatar zone on every resize. |
+| `frontend/src/components/AvatarView.vue`, `frontend/src/styles/main.css` | `.avatar-container` was `position: absolute`, which took it out of the flex flow so `.avatar-zone` reported zero height to `getBoundingClientRect()` / the `ResizeObserver`. Changed to `position: relative` + `width/height: 100%` (canvas set to `display: block`, 100%×100%) so it fills the zone. |
+| `backend/data/personas/anime_assistant.yaml` | Removed a trailing sparkles emoji from Sakura-chan's greeting (TTS read it aloud as "sparkles emoji"). The other two personas were already emoji-free. |
 
 ---
 
