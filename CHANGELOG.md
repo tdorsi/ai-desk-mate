@@ -1,5 +1,77 @@
 # AI Desk Mate — Changelog
 
+## [Unreleased] — 2026-07-13 — UX Refinements: Trading Card Layout & Emotion Tags
+
+Branch: `ux-refinements`. All paths relative to `ai-desk-mate/`.
+
+### Refinement 1 — Trading Card Layout
+
+The chat panel previously floated over the avatar (absolute-positioned, up to
+60vh tall), so accumulating messages progressively obscured the character. The
+window is now laid out like a trading card: the avatar owns the top 2/3 and
+the chat lives in a fixed bottom-1/3 frame that can never grow into or overlap
+the avatar area.
+
+**Files changed:**
+
+| File | Change |
+|------|--------|
+| `frontend/src/App.vue` | Template restructured into a vertical flex column: `.avatar-zone` (`flex: 2`, hosts `AvatarView` plus the floating status/settings chrome) above `.chat-zone` (`flex: 1`, hosts `ChatPanel`). Both zones use `min-height: 0` + `overflow: hidden`, making the 2/3 : 1/3 split a hard boundary. |
+| `frontend/src/styles/main.css` | `.chat-panel` is no longer absolute-positioned — it fills `.chat-zone` (`width/height: 100%`) with a `2px` accent `border-top` for clean visual separation from the avatar. `.chat-messages` becomes the only scrollable region (`flex: 1; min-height: 0; overflow-y: auto`, the old `max-height: 300px` cap removed); `.chat-input-container` is a fixed row (`flex: 0 0 auto`) at the bottom of the frame. `.settings-panel` max-height now caps relative to the avatar zone. |
+| `frontend/src/components/AvatarView.vue` | Added a `ResizeObserver` on the avatar container — the canvas now lives in a zone whose size is not the window size, so window-`resize` events alone were no longer sufficient to keep the renderer sized correctly. |
+
+**Behaviour:** messages scroll independently inside the bottom frame; the
+input row stays pinned; the avatar is never covered regardless of how long the
+conversation gets.
+
+### Refinement 2 — Emotion Tags Instead of Emoji
+
+The model previously salted responses with emoji, which TTS read aloud
+("smiley face emoji"). Responses now use inline emotion tags (`[excited]`,
+`[giggles]`, `[sad]`, `[whispers]`, …) which are handled differently per
+consumer: rendered expressively by ElevenLabs, stripped for Edge TTS/Piper,
+parsed to drive the avatar, and displayed as subtle chips in chat.
+
+**New module — `backend/app/core/emotion_tags.py`** (single source of truth):
+
+| Symbol | Purpose |
+|--------|---------|
+| `BASE_SYSTEM_INSTRUCTION` | Output rules prepended to every persona: never use emoji; express emotion via inline square-bracket tags, at most 1–2 per response. |
+| `build_system_prompt(persona_prompt)` | Composes base instruction + persona prompt. |
+| `EMOTION_TAG_RE` | `\[([a-z]+(?:[ -][a-z]+){0,2})\]` — deliberately narrow (1–3 lowercase words) so `[1]`, `[TODO]` etc. are not mistaken for emotion tags. |
+| `strip_emotion_tags(text)` | Removes tags and tidies leftover whitespace/punctuation spacing. |
+| `detect_emotion_from_tags(text)` | Maps the first recognized tag to an avatar emotion bucket (`happy`/`sad`/`surprised`/`thinking`/`angry`) via a ~30-entry vocabulary; multi-word tags fall back to their first word (`[laughs nervously]` → happy). |
+
+**Backend integration:**
+
+| File | Change |
+|------|--------|
+| `backend/app/services/orchestrator.py` | System prompt is now `build_system_prompt(persona.system_prompt)` at init **and** on persona switch — the base instruction applies to all personas without editing persona files. Emotion detection tries tags first, keeping the old keyword regex as a fallback for untagged responses (emoji removed from the `happy` pattern). TTS text is passed through unchanged when the provider `supports_emotion_tags`, otherwise tags are stripped before synthesis. |
+| `backend/app/providers/base.py` | New `TTSProvider.supports_emotion_tags` property, default `False`. |
+| `backend/app/providers/tts/elevenlabs_provider.py` | Overrides `supports_emotion_tags` → `True` (ElevenLabs natively renders `[excited]`, `[whispers]`, `[giggles]` as expressive speech). Edge TTS and Piper inherit the default and get tag-stripped text. |
+
+**Frontend integration:**
+
+| File | Change |
+|------|--------|
+| `frontend/src/components/ChatPanel.vue` | Assistant messages are segmented with a mirror of the backend tag regex and rendered as text + `.emotion-chip` spans — tags appear as subtle pill indicators instead of raw `[bracket]` text. Plain-text rendering throughout (no `v-html`), so there is no injection surface. |
+| `frontend/src/styles/main.css` | `.emotion-chip` styling: small translucent pill in the accent palette, italic, non-selectable. |
+| `frontend/src/render/live2d.ts` | `setExpression()` now checks whether the model actually has `.exp3.json` expressions. If yes, sets the expression by name; if not (the free Hiyori sample ships motions only), falls back to playing a motion — preferring a group named after the emotion, then `TapBody`/`Tap`/`Idle` — so emotions remain visibly acknowledged. |
+
+**Data flow:** LLM emits tagged text → orchestrator detects the first tag →
+`emotion` WebSocket event drives the avatar; full tagged text goes to chat
+(chips) and to history (so the model sees its own tag usage); TTS receives
+tagged or stripped text depending on the provider.
+
+**Limitations:** tag emission depends on the model following the instruction
+— small local models may still occasionally emit emoji or skip tags (the
+keyword fallback covers untagged responses, but emoji that slip through will
+still be read by TTS). ElevenLabs' tag rendering is model-dependent (v2/v3
+expressive models honour more tags than older ones); unrenderable tags are
+ignored rather than read aloud.
+
+---
+
 ## [1.2.0] — 2026-07-12 — Phase 3: Local-First Inference
 
 Branch: `v1.2.0-phase-3`. All paths relative to `ai-desk-mate/`. Adds a fully
