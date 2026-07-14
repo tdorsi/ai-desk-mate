@@ -114,10 +114,18 @@ export class Live2DRenderer {
   private fitModel(width: number, height: number): void {
     if (!this.model) return;
 
-    const modelHeight = this.model.height;
+    // Measure the model's INTRINSIC (unscaled) height. In pixi-live2d-display
+    // model.height reflects the current scale, so reset scale to 1 before
+    // reading it. Otherwise every fitModel call compounds: fitModel runs at
+    // init AND on each resize (window + ResizeObserver, which fires once on
+    // observe()), so reading the already-scaled height blows the model up
+    // until only the top of the head is visible. Resetting first makes
+    // fitModel idempotent — the same width/height always yields the same fit.
+    this.model.scale.set(1);
+    const intrinsicHeight = this.model.height || 1;
 
     // Scale so the model fills 90 % of the zone height.
-    const scale = (height / modelHeight) * 0.9;
+    const scale = (height / intrinsicHeight) * 0.9;
 
     // Anchor at horizontal centre, top edge of the model so Y=topMargin
     // places the head near the top of the zone.

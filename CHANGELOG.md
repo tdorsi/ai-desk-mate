@@ -76,7 +76,7 @@ Cleanup found while testing the layout above:
 
 | File | Fix |
 |------|-----|
-| `frontend/src/render/live2d.ts` | Avatar fit-to-height scaling. `fitModel()` used `Math.min(width/…, height/…) * 0.8`, which on a portrait window filled the width and zoomed into the torso, hiding the face. Now scales by height (`height/modelHeight * 0.9`) with anchor `(0.5, 0)` and a 2% top margin, keeping the face in the upper avatar zone on every resize. |
+| `frontend/src/render/live2d.ts` | Avatar fit-to-height scaling. `fitModel()` used `Math.min(width/…, height/…) * 0.8`, which on a portrait window filled the width and zoomed into the torso, hiding the face. Now scales by height (`height/intrinsicHeight * 0.9`) with anchor `(0.5, 0)` and a 2% top margin, keeping the face in the upper avatar zone on every resize. The intrinsic height is measured with scale reset to 1 first, so `fitModel` is idempotent — repeated calls (init + window resize + `ResizeObserver`, which fires on `observe()`) no longer compound the scale and blow the model up. |
 | `frontend/src/components/AvatarView.vue`, `frontend/src/styles/main.css` | `.avatar-container` was `position: absolute`, which took it out of the flex flow so `.avatar-zone` reported zero height to `getBoundingClientRect()` / the `ResizeObserver`. Changed to `position: relative` + `width/height: 100%` (canvas set to `display: block`, 100%×100%) so it fills the zone. |
 | `backend/data/personas/anime_assistant.yaml` | Removed a trailing sparkles emoji from Sakura-chan's greeting (TTS read it aloud as "sparkles emoji"). The other two personas were already emoji-free. |
 
