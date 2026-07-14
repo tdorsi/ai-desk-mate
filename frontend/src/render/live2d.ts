@@ -99,18 +99,47 @@ export class Live2DRenderer {
   }
 
   /**
-   * Fit the model within the given dimensions.
+   * Fit the model within the avatar zone for a portrait / bust framing.
+   *
+   * Two things have to be right here:
+   *
+   * 1. Idempotency. In pixi-live2d-display `model.width`/`model.height` reflect
+   *    the CURRENT scale, and fitModel runs at init AND on every resize
+   *    (window + ResizeObserver, which fires once on observe()). Reading the
+   *    already-scaled size and re-deriving scale compounds across calls,
+   *    driving scale toward 1.0 and blowing the model up until only the top of
+   *    the head shows. Resetting scale to 1 before measuring makes fitModel
+   *    idempotent — the same width/height always yields the same fit.
+   *
+   * 2. Framing. Live2D models store their content centred in their internal
+   *    canvas (empty headroom above the head, footroom below the feet), so a
+   *    centre anchor (0.5, 0.5) matches where the character actually lives. A
+   *    base Math.min fit zoomed by 1.4 gives a portrait/bust shot (legs
+   *    cropped at the bottom, which is the intended desk-mate look), and
+   *    placing the centre slightly above the zone middle (0.45 * height) sits
+   *    the face in the upper portion of the avatar zone.
    */
   private fitModel(width: number, height: number): void {
     if (!this.model) return;
 
-    const modelWidth = this.model.width;
-    const modelHeight = this.model.height;
-    const scale = Math.min(width / modelWidth, height / modelHeight) * 0.8;
+    // Reset scale before measuring so the intrinsic (unscaled) size is used
+    // every call — see idempotency note above.
+    this.model.scale.set(1);
+    const intrinsicWidth = this.model.width || 1;
+    const intrinsicHeight = this.model.height || 1;
 
+    // Base fit (neither dimension overflows) zoomed by 1.4 for a portrait /
+    // bust framing.
+    const scale = Math.min(width / intrinsicWidth, height / intrinsicHeight) * 1.4;
+
+    // Centre anchor matches the centre of the model's internal canvas. Place
+    // the centre below the zone middle so the head sits lower with headroom
+    // above — at 0.45 the face was flush with the top and idle breathing /
+    // fidget motion pushed the eyes out of frame.
+    this.model.anchor.set(0.5, 0.5);
     this.model.scale.set(scale);
     this.model.x = width / 2;
-    this.model.y = height / 2 + (modelHeight * scale * 0.1);
+    this.model.y = height * 0.6;
   }
 
   /**
@@ -164,14 +193,43 @@ export class Live2DRenderer {
   }
 
   /**
-   * Trigger an expression/motion on the model.
+   * Trigger an expression/motion for an emotion (happy, sad, surprised,
+   * thinking, angry — the buckets emitted by the backend's emotion-tag
+   * detection).
+   *
+   * Models with .exp3.json expression files get the expression by name.
+   * Models without expressions (e.g. the free Hiyori sample, which ships
+   * motions only) fall back to playing a motion so the emotion is still
+   * visibly acknowledged.
    */
   setExpression(expression: string): void {
     if (!this.model) return;
 
     try {
-      // Try to set expression by name
-      this.model.expression(expression);
+      const settings = this.model.internalModel?.settings;
+      const hasExpressions = (settings?.expressions?.length ?? 0) > 0;
+
+      if (hasExpressions) {
+        this.model.expression(expression);
+        return;
+      }
+
+      // No expression files: react with a motion instead. Prefer a group
+      // named after the emotion (e.g. "Happy"), fall back to "TapBody",
+      // then "Idle", using whatever the model actually defines.
+      const motionGroups = Object.keys(
+        settings?.motions ?? {}
+      );
+      const capitalized = expression.charAt(0).toUpperCase() + expression.slice(1);
+      const group =
+        motionGroups.find((g) => g.toLowerCase() === expression.toLowerCase()) ??
+        (motionGroups.includes("TapBody") ? "TapBody" : undefined) ??
+        (motionGroups.includes("Tap") ? "Tap" : undefined) ??
+        (motionGroups.includes("Idle") ? "Idle" : undefined);
+      if (group) {
+        console.debug(`[Live2D] Emotion '${expression}' → motion group '${group}' (no expressions in model; tried '${capitalized}')`);
+        this.model.motion(group);
+      }
     } catch (e) {
       console.warn(`[Live2D] Expression '${expression}' not found`);
     }

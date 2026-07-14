@@ -1,6 +1,6 @@
 [package]
 name = "ai-desk-mate"
-version = "1.2.0"
+version = "1.3.1"
 description = "AI Desk Mate - A desktop AI companion with Live2D avatar"
 authors = ["AI Desk Mate"]
 edition = "2021"

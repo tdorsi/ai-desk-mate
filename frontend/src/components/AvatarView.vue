@@ -6,6 +6,7 @@ import { wsClient } from "../core/websocket";
 
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 const containerRef = ref<HTMLDivElement | null>(null);
+let resizeObserver: ResizeObserver | null = null;
 
 // The path to the Live2D model
 // Users should place their model files in src/assets/live2d/
@@ -40,12 +41,23 @@ onMounted(async () => {
     console.error("Failed to initialize Live2D:", e);
   }
 
-  // Handle window resize
+  // Handle window resize AND zone resize. The avatar now lives in the
+  // top-2/3 .avatar-zone (trading-card layout), so its size can change
+  // independently of the window; a ResizeObserver on the container covers
+  // both cases.
   window.addEventListener("resize", handleResize);
+  if (containerRef.value && "ResizeObserver" in window) {
+    resizeObserver = new ResizeObserver(() => handleResize());
+    resizeObserver.observe(containerRef.value);
+  }
 });
 
 onUnmounted(() => {
   window.removeEventListener("resize", handleResize);
+  if (resizeObserver) {
+    resizeObserver.disconnect();
+    resizeObserver = null;
+  }
   live2dRenderer.dispose();
 });
 
@@ -63,13 +75,14 @@ function handleResize() {
 </template>
 
 <style scoped>
+/* Fill the flex .avatar-zone parent completely.
+   position: relative (not absolute) keeps this element in the flex flow
+   so the zone's height is correctly reported to the ResizeObserver and
+   to getBoundingClientRect() at init time. */
 .avatar-container {
-  position: absolute;
-  top: 0;
-  left: 0;
+  position: relative;
   width: 100%;
   height: 100%;
-  z-index: 1;
 }
 
 canvas {

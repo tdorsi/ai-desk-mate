@@ -44,6 +44,13 @@ class ElevenLabsTTSProvider(TTSProvider):
         return "ElevenLabs"
 
     @property
+    def supports_emotion_tags(self) -> bool:
+        # ElevenLabs natively renders inline tags like [excited], [happy],
+        # [giggles], [whispers] as expressive speech, so the orchestrator
+        # passes the tagged text through unchanged.
+        return True
+
+    @property
     def voice_id(self) -> str:
         return self._voice_id
 

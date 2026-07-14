@@ -17,6 +17,11 @@ from ..core.config import (
     save_config,
     list_personas,
 )
+from ..core.emotion_tags import (
+    build_system_prompt,
+    detect_emotion_from_tags,
+    strip_emotion_tags,
+)
 from ..providers.base import LLMProvider, TTSProvider
 from ..providers.llm.openai_provider import OpenAILLMProvider
 from ..providers.llm.llamacpp_provider import LlamaCppLLMProvider
@@ -29,9 +34,13 @@ from .stt import WhisperTranscriber
 logger = logging.getLogger(__name__)
 
 
-# Simple emotion detection patterns
+# Keyword-based emotion detection patterns.
+# Fallback only: emotion is primarily detected from the inline emotion tags
+# ([happy], [giggles], ...) that the base system instruction asks the model
+# to produce (see core/emotion_tags.py). These patterns cover responses
+# where the model didn't emit any tag.
 EMOTION_PATTERNS = {
-    "happy": r"(?:haha|lol|😊|great|wonderful|awesome|fantastic|excited|glad|happy|joy)",
+    "happy": r"(?:haha|lol|great|wonderful|awesome|fantastic|excited|glad|happy|joy)",
     "sad": r"(?:sorry|unfortunately|sad|regret|miss|lonely|disappointed)",
     "surprised": r"(?:wow|oh!|amazing|incredible|unbelievable|no way)",
     "thinking": r"(?:hmm|let me think|consider|perhaps|maybe|interesting)",
@@ -62,10 +71,13 @@ class Orchestrator:
         persona = load_persona(self._config.persona.name)
         self._config.persona = persona
 
-        # Initialize dialogue manager
+        # Initialize dialogue manager. The system prompt is the base
+        # instruction (no emoji; use [emotion] tags) + the persona's own
+        # prompt, so every persona gets the emotion-tag behaviour without
+        # editing each persona file.
         self._dialogue_manager = DialogueManager(
             max_history=self._config.max_history_length,
-            system_prompt=persona.system_prompt,
+            system_prompt=build_system_prompt(persona.system_prompt),
         )
 
         # Initialize providers
@@ -169,20 +181,33 @@ class Orchestrator:
             full_response += chunk
             yield {"type": "text_chunk", "data": chunk}
 
-        # Add assistant response to history
+        # Add assistant response to history (tags included, so the model
+        # sees its own tag usage as context and stays consistent).
         self._dialogue_manager.add_message("assistant", full_response)
 
-        # Detect emotion
-        emotion = self._detect_emotion(full_response)
+        # Detect emotion: inline emotion tags first ([happy], [giggles], ...)
+        # with the old keyword regex as fallback for untagged responses.
+        emotion = detect_emotion_from_tags(full_response) or self._detect_emotion(
+            full_response
+        )
         if emotion:
             yield {"type": "emotion", "data": emotion}
 
         # Signal text completion
         yield {"type": "text_done", "data": full_response}
 
-        # Generate TTS audio
-        async for audio_chunk in self._tts_provider.synthesize_speech(full_response):
-            yield {"type": "audio_chunk", "data": audio_chunk}
+        # Generate TTS audio.
+        # ElevenLabs renders emotion tags as expressive speech, so the tagged
+        # text is passed through; Edge TTS and Piper would read "[giggles]"
+        # aloud literally, so the tags are stripped for them.
+        if self._tts_provider.supports_emotion_tags:
+            tts_text = full_response
+        else:
+            tts_text = strip_emotion_tags(full_response)
+
+        if tts_text:
+            async for audio_chunk in self._tts_provider.synthesize_speech(tts_text):
+                yield {"type": "audio_chunk", "data": audio_chunk}
 
         yield {"type": "audio_done", "data": None}
 
@@ -243,7 +268,10 @@ class Orchestrator:
         if persona and persona != self._config.persona.name:
             new_persona = load_persona(persona)
             self._config.persona = new_persona
-            self._dialogue_manager.system_prompt = new_persona.system_prompt
+            # Keep the base emotion-tag instruction when switching personas.
+            self._dialogue_manager.system_prompt = build_system_prompt(
+                new_persona.system_prompt
+            )
             self._dialogue_manager.clear_history()
 
         # Reinitialize changed providers

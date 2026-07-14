@@ -65,23 +65,34 @@ function toggleSettings() {
 </script>
 
 <template>
+  <!--
+    Trading-card layout: the window is a vertical flex column.
+    - .avatar-zone takes the top 2/3 (flex: 2) and hosts the Live2D canvas
+      plus the floating status/settings chrome.
+    - .chat-zone is the bottom 1/3 (flex: 1) — a fixed-height frame that can
+      never grow into or overlap the avatar area; messages scroll inside it.
+  -->
   <div class="app-root">
-    <!-- Avatar rendering canvas -->
-    <AvatarView />
+    <div class="avatar-zone">
+      <!-- Avatar rendering canvas -->
+      <AvatarView />
 
-    <!-- Connection status -->
-    <StatusIndicator :status="connectionStatus" />
+      <!-- Connection status -->
+      <StatusIndicator :status="connectionStatus" />
 
-    <!-- Settings toggle button -->
-    <button class="toggle-settings" @click="toggleSettings" title="Settings">
-      ⚙
-    </button>
+      <!-- Settings toggle button -->
+      <button class="toggle-settings" @click="toggleSettings" title="Settings">
+        ⚙
+      </button>
 
-    <!-- Settings panel -->
-    <SettingsPanel v-if="showSettings" @close="showSettings = false" />
+      <!-- Settings panel -->
+      <SettingsPanel v-if="showSettings" @close="showSettings = false" />
+    </div>
 
-    <!-- Chat panel -->
-    <ChatPanel :connected="isConnected" />
+    <div class="chat-zone">
+      <!-- Chat panel (messages + input), clipped to this zone -->
+      <ChatPanel :connected="isConnected" />
+    </div>
   </div>
 </template>
 
@@ -89,6 +100,27 @@ function toggleSettings() {
 .app-root {
   width: 100%;
   height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Top 2/3: avatar area. position:relative anchors the floating chrome
+   (status indicator, settings button/panel) inside this zone only. */
+.avatar-zone {
   position: relative;
+  flex: 2 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Bottom 1/3: chat frame. flex: 1 1 0 with min-height: 0 makes this a hard
+   boundary — the chat panel fills it and cannot push into the avatar zone. */
+.chat-zone {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0 10px 10px 10px;
 }
 </style>

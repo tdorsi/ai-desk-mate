@@ -95,6 +95,18 @@ class TTSProvider(ABC):
         ...
 
     @property
+    def supports_emotion_tags(self) -> bool:
+        """Whether the engine natively renders inline emotion tags.
+
+        ElevenLabs interprets tags like [excited], [whispers], [giggles] as
+        expressive-speech directives, so they are passed through unchanged.
+        Engines that would read the tags aloud literally (Edge TTS, Piper)
+        keep the default False, and the orchestrator strips the tags from
+        the text before synthesis.
+        """
+        return False
+
+    @property
     @abstractmethod
     def name(self) -> str:
         """Provider identifier name."""
